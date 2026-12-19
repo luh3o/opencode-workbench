@@ -69,13 +69,19 @@ export default plugin.defineWindow((ctx) => {
   const emptyOverview: OverviewState = { status: "idle", sessions: [], error: "", loadedAt: 0 }
   const overviews = new Map<string | null, OverviewState>()
   const pendingOverview = new Set<string | null>()
+  type OverviewChange = "changed" | "created" | "deleted"
+  const changedOverviewSessions = new Map<string | null, Map<string, OverviewChange>>()
+  const overviewReads = new Map<string | null, {
+    seen: Set<string>; changedDuringPage: Set<string>; deleted: Set<string>; stale: boolean
+  }>()
+  const scheduledOverviewRefresh = new Set<string | null>()
   let overviewServer = Servers.Current()
   const currentOverview = () => overviews.get(Servers.Current()) ?? emptyOverview
   let pendingActivity: TaskHandle | null = null
   let lastAutoLoad = 0
 
-  type SpeedState = { status: "idle" | "loading" | "ready" | "error"; sessionId: string; summary: SpeedSummary | null; loadedAt: number }
-  let speedState: SpeedState = { status: "idle", sessionId: "", summary: null, loadedAt: 0 }
+  type SpeedState = { status: "idle" | "loading" | "ready" | "error"; sessionId: string; serverId: string | null; summary: SpeedSummary | null; loadedAt: number }
+  let speedState: SpeedState = { status: "idle", sessionId: "", serverId: null, summary: null, loadedAt: 0 }
   let speedAttempt = 0
   let lastSpeedRequest = 0
   let speedMoreOpen = false
@@ -155,7 +161,7 @@ export default plugin.defineWindow((ctx) => {
     return (info && info.modelName) || modelId
   }
 
-  async function loadOverview(): Promise<void> {
+  async function loadOverview(incremental = false): Promise<void> {
     const server = Servers.Current()
     const previous = currentOverview()
     if (previous.status === "loading") {
@@ -168,34 +174,108 @@ export default plugin.defineWindow((ctx) => {
       dataChanged.Fire()
       return
     }
+    pendingOverview.delete(server)
+    const pendingChanges = changedOverviewSessions.get(server)
+    const changedSessions = incremental && previous.status === "ready" ? pendingChanges : undefined
+    changedOverviewSessions.delete(server)
+    const deletedSessions = new Set<string>()
+    const read = { seen: new Set<string>(), changedDuringPage: new Set<string>(), deleted: deletedSessions, stale: false }
+    overviewReads.set(server, read)
     overviews.set(server, { ...previous, status: "loading", error: "" })
     dataChanged.Fire()
     let next = previous
+    let retryChanges: Map<string, OverviewChange> | undefined
+    let requestingPage = false
+    let retryableFailure = false
     try {
-      const sessions: RawSession[] = []
-      let cursor: string | undefined
-      for (let page = 0; page < 10; page++) {
-        const path = "/api/session?limit=100&order=desc" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : "")
-        const res = await Server.RequestAsync<{ data?: RawSession[]; cursor?: { next?: string } }>("GET", path, undefined, { server: server ?? undefined })
-        if (server !== Servers.Current()) return
-        if (!res.ok) {
-          next = { ...previous, status: "error", error: res.error || "HTTP " + res.status }
-          return
-        }
-        const body = res.json || {}
-        sessions.push(...(body.data || []))
-        cursor = body.cursor?.next
-        if (!cursor) break
+      const previousIds = new Set(previous.sessions.map((session) => session.id))
+      const expectsSession = ([id, change]: [string, OverviewChange]) =>
+        !deletedSessions.has(id) && (change === "created" || (change === "changed" && previousIds.has(id)))
+      for (let attempt = 0; attempt < 2; attempt++) {
+        retryChanges = attempt === 1 ? changedOverviewSessions.get(server) : undefined
+        if (retryChanges) changedOverviewSessions.delete(server)
+        const sessions: RawSession[] = []
+        const seenSessions = read.seen
+        seenSessions.clear()
+        read.stale = false
+        const updatedSessions = new Map<string, RawSession>()
+        let cursor: string | undefined
+        const seenCursors = new Set<string>()
+        let overlap = false
+        do {
+          read.changedDuringPage.clear()
+          const path = "/api/session?limit=100&order=desc" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : "")
+          requestingPage = true
+          const res = await Server.RequestAsync<{ data?: RawSession[]; cursor?: { next?: string } }>("GET", path, undefined, { server: server ?? undefined })
+          requestingPage = false
+          retryableFailure = !res.ok && res.status >= 500
+          if (server !== Servers.Current()) return
+          if (!res.ok) {
+            next = { ...previous, status: "error", error: res.error || "HTTP " + res.status }
+            return
+          }
+          if (read.stale) break
+          const body = res.json || {}
+          const rows = body.data || []
+          if (rows.some((row) => read.changedDuringPage.has(row.id) && !deletedSessions.has(row.id))) {
+            read.stale = true
+            break
+          }
+          for (const row of rows) {
+            if (seenSessions.has(row.id)) overlap = true
+            seenSessions.add(row.id)
+            const change = changedSessions?.get(row.id)
+            if (attempt === 0 && !row.parentID && change && change !== "deleted") updatedSessions.set(row.id, row)
+          }
+          if (overlap) break
+          sessions.push(...rows)
+          const queuedChanges = changedOverviewSessions.get(server)
+          if (changedSessions && updatedSessions.size === changedSessions.size && ![...(queuedChanges ?? [])].some(expectsSession)) {
+            const merged = previous.sessions.filter((row) => !updatedSessions.has(row.id))
+            merged.push(...updatedSessions.values())
+            next = { status: "ready", sessions: merged, error: "", loadedAt: System.Now() }
+            return
+          }
+          cursor = body.cursor?.next
+          if (cursor) {
+            if (seenCursors.has(cursor)) throw new Error("Repeated session cursor")
+            seenCursors.add(cursor)
+          }
+        } while (cursor)
+        const requiredChanges = changedSessions ?? [...(pendingChanges ?? [])].filter(([, change]) => change === "created")
+        const missingSession = [requiredChanges, retryChanges, changedOverviewSessions.get(server)].some((changes) =>
+          changes && [...changes].some((entry) => expectsSession(entry) && !seenSessions.has(entry[0])))
+        if (read.stale || overlap || missingSession) continue
+        next = { status: "ready", sessions, error: "", loadedAt: System.Now() }
+        return
       }
-      next = { status: "ready", sessions, error: "", loadedAt: System.Now() }
+      throw new Error("Session pagination changed during refresh")
     } catch (err) {
+      retryableFailure = requestingPage
       if (server === Servers.Current()) next = { ...previous, status: "error", error: String(err) }
     } finally {
+      overviewReads.delete(server)
+      if (deletedSessions.size) {
+        next = { ...next, sessions: next.sessions.filter((session) => !deletedSessions.has(session.id)) }
+      }
       overviews.set(server, next)
-      const refreshPending = pendingOverview.delete(server)
+      if (retryableFailure) {
+        const unprocessed = new Map([
+          ...(pendingChanges ?? []),
+          ...(retryChanges ?? []),
+          ...(changedOverviewSessions.get(server) ?? []),
+        ])
+        if (unprocessed.size) {
+          changedOverviewSessions.set(server, unprocessed)
+          if (server === Servers.Current()) lastAutoLoad = System.Now()
+        }
+      }
       if (server === Servers.Current()) {
-        if (refreshPending && Server.IsLive()) void loadOverview()
-        else dataChanged.Fire()
+        if (pendingOverview.has(server) && Server.IsLive()) void loadOverview()
+        else {
+          dataChanged.Fire()
+          refreshOverviewFromActivity(server)
+        }
       }
     }
   }
@@ -208,12 +288,21 @@ export default plugin.defineWindow((ctx) => {
     void loadOverview()
   }
 
+  function sessionServer(sessionId: string): string | null {
+    const routed = Sessions.Routed()
+    return (routed?.id === sessionId ? routed.serverId : undefined) ?? Sessions.Get(sessionId)?.serverId ?? Servers.Current()
+  }
+
+  function speedMatches(sessionId: string): boolean {
+    return speedState.sessionId === sessionId && speedState.serverId === sessionServer(sessionId)
+  }
+
   function speedSummaryFor(sessionId: string): SpeedSummary | null {
-    return speedState.sessionId === sessionId && speedState.summary ? speedState.summary : null
+    return speedMatches(sessionId) && speedState.summary ? speedState.summary : null
   }
 
   function speedErrorFor(sessionId: string): string | undefined {
-    if (speedState.sessionId !== sessionId || speedState.status !== "error") return
+    if (!speedMatches(sessionId) || speedState.status !== "error") return
     const last = speedState.summary?.steps ? speedState.loadedAt : 0
     return last
       ? T("speed.stale", { time: new Date(last).toLocaleString(I18n.Locale().id) })
@@ -223,28 +312,29 @@ export default plugin.defineWindow((ctx) => {
   async function loadSpeed(sessionId: string, force: boolean): Promise<void> {
     if (!sessionId || !Server.IsLive() || !speedOn.Get()) return
     const now = System.Now()
-    if (!force && speedState.sessionId === sessionId) {
+    if (!force && speedMatches(sessionId)) {
       if (speedState.status === "loading") return
       if (now - lastSpeedRequest < 4000) return
     }
     lastSpeedRequest = now
     const mine = ++speedAttempt
+    const serverId = sessionServer(sessionId)
     const previous = speedSummaryFor(sessionId)
-    speedState = { status: "loading", sessionId, summary: previous, loadedAt: previous ? speedState.loadedAt : 0 }
+    speedState = { status: "loading", sessionId, serverId, summary: previous, loadedAt: previous ? speedState.loadedAt : 0 }
     try {
       const path = "/api/session/" + encodeURIComponent(sessionId) + "/message?type=assistant&limit=20&order=desc"
-      const res = await Server.RequestAsync<{ data?: SpeedMessage[] }>("GET", path)
-      if (mine !== speedAttempt) return
+      const res = await Server.RequestAsync<{ data?: SpeedMessage[] }>("GET", path, undefined, { server: serverId ?? undefined })
+      if (mine !== speedAttempt || serverId !== sessionServer(sessionId)) return
       if (!res.ok) {
-        speedState = { status: "error", sessionId, summary: previous, loadedAt: previous ? speedState.loadedAt : 0 }
+        speedState = { status: "error", sessionId, serverId, summary: previous, loadedAt: previous ? speedState.loadedAt : 0 }
       } else {
         const body = res.json || {}
         const rows = Array.isArray(body.data) ? body.data : []
-        speedState = { status: "ready", sessionId, summary: summarizeSpeed(rows), loadedAt: System.Now() }
+        speedState = { status: "ready", sessionId, serverId, summary: summarizeSpeed(rows), loadedAt: System.Now() }
       }
     } catch (err) {
-      if (mine !== speedAttempt) return
-      speedState = { status: "error", sessionId, summary: previous, loadedAt: previous ? speedState.loadedAt : 0 }
+      if (mine !== speedAttempt || serverId !== sessionServer(sessionId)) return
+      speedState = { status: "error", sessionId, serverId, summary: previous, loadedAt: previous ? speedState.loadedAt : 0 }
     }
     dataChanged.Fire()
   }
@@ -259,14 +349,35 @@ export default plugin.defineWindow((ctx) => {
     if (id) loadSpeed(id, force)
   }
 
-  function onActivity(): void {
-    if (currentOverview().status === "loading") pendingOverview.add(Servers.Current())
+  function refreshOverviewFromActivity(server: string | null): void {
+    if (server !== Servers.Current() || !changedOverviewSessions.has(server) || !Server.IsLive()) return
+    if (currentOverview().status === "loading" || scheduledOverviewRefresh.has(server)) return
+    const remaining = 10000 - (System.Now() - lastAutoLoad)
+    if (remaining <= 0) void loadOverview(true)
+    else {
+      scheduledOverviewRefresh.add(server)
+      task.delay(remaining / 1000, () => {
+        scheduledOverviewRefresh.delete(server)
+        refreshOverviewFromActivity(server)
+      })
+    }
+  }
+
+  function onActivity(sessionId: string, change: OverviewChange = "changed"): void {
+    const server = Servers.Current()
+    const read = overviewReads.get(server)
+    if (change !== "deleted" && read) {
+      read.changedDuringPage.add(sessionId)
+      if (read.seen.has(sessionId)) read.stale = true
+    }
+    const ids = changedOverviewSessions.get(server) ?? new Map<string, OverviewChange>()
+    if (change !== "changed" || !ids.has(sessionId)) ids.set(sessionId, change)
+    changedOverviewSessions.set(server, ids)
     if (pendingActivity) return
     pendingActivity = task.delay(0.8, () => {
       pendingActivity = null
       changed.Fire()
-      const now = System.Now()
-      if (now - lastAutoLoad > 10000 && currentOverview().status !== "loading") loadOverview()
+      refreshOverviewFromActivity(Servers.Current())
       syncSpeed(false)
     })
   }
@@ -282,11 +393,18 @@ export default plugin.defineWindow((ctx) => {
     "session.deleted",
     "session.model.selected",
   ]
-  for (const type of activityEvents) Server.OnEvent(type, { allServers: true }).Connect(onActivity)
+  for (const type of activityEvents) Server.OnEvent(type, { allServers: true }).Connect((ev) => {
+    const id = ev.data?.sessionID
+    if (type === "session.deleted" && id) overviewReads.get(ev.serverId)?.deleted.add(id)
+    if (ev.serverId === Servers.Current()) {
+      const change = type === "session.deleted" ? "deleted" : type === "session.created" && id ? "created" : "changed"
+      onActivity(id ?? "", change)
+    }
+  })
   for (const type of ["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]) {
     Server.OnEvent(type, { allServers: true }).Connect((ev: any) => {
       const id = ev && ev.data && ev.data.sessionID
-      if (id && id === routedSessionId()) syncSpeed(true)
+      if (id && id === routedSessionId() && ev.serverId === sessionServer(id)) syncSpeed(true)
     })
   }
   Server.OnEvent<{ sessionID: string; error?: { message?: string } }>("session.execution.failed", { allServers: true }).Connect((ev) => {
@@ -310,7 +428,9 @@ export default plugin.defineWindow((ctx) => {
     failures.Set(entries)
     if (activeTab === "activity") changed.Fire()
   })
-  Sessions.Changed.Connect(onActivity)
+  Sessions.Changed.Connect((session) => {
+    if (session?.serverId === Servers.Current()) onActivity(session.id)
+  })
   Servers.Changed.Connect(syncOverviewServer)
   Sessions.RoutedChanged.Connect(() => {
     syncOverviewServer()
@@ -362,7 +482,7 @@ export default plugin.defineWindow((ctx) => {
     return summarize(currentOverview().sessions, {
       range,
       now,
-      offsetSeconds: System.UtcOffset(now),
+      utcOffset: (at) => System.UtcOffset(at),
       resolveModel: (providerId: string, modelId: string) => modelName(providerId, modelId),
       recentLimit: 10,
     })
@@ -435,11 +555,11 @@ export default plugin.defineWindow((ctx) => {
     const used = usageLast ? contextUsed(usageLast) : 0
     const ratio = limit > 0 ? used / limit : 0
     const tone = toneFor(ratio)
-    const raw = currentOverview().sessions.find((x) => x.id === s.id)
+    const raw = overviews.get(sessionServer(s.id))?.sessions.find((x) => x.id === s.id)
     const cumulative = raw ? toUsage(raw.tokens) : null
     const speed = speedSummaryFor(s.id)
     const speedError = speedErrorFor(s.id)
-    const speedLoading = speedState.sessionId === s.id && speedState.status === "loading"
+    const speedLoading = speedMatches(s.id) && speedState.status === "loading"
 
     const tokenRows = (u: Usage): UiNode[] => [
       statRow(T("tokens.input"), fmtTokens(u.input)),
@@ -482,6 +602,7 @@ export default plugin.defineWindow((ctx) => {
       speed && (!speedError || speed.steps > 0)
         ? card(T("speed.title"), [
             speedError ? ui.text(speedError, { size: 11, color: "status-warning", wrap: true }) : null,
+            ui.text(T("speed.sampleScope"), { size: 11, color: "text-weak", wrap: true }),
             statRow(T("speed.avg"), fmtSpeed(speed.avgTps)),
             statRow(T("speed.peak"), fmtSpeed(speed.peakTps)),
             statRow(T("speed.latest"), fmtSpeed(speed.latestTps)),
@@ -960,26 +1081,28 @@ export default plugin.defineWindow((ctx) => {
   function speedPopover(view: View, props: PopoverProps<{ sessionId?: string }>): UiNode | null {
     const routed = Sessions.Routed()
     const sessionId = (props.data && props.data.sessionId) || (routed ? routed.id : undefined)
-    const s = sessionId ? Sessions.Get(sessionId) : null
+    const serverId = sessionId ? sessionServer(sessionId) : null
+    const s = sessionId ? Sessions.Get(sessionId, serverId ?? undefined) : null
     const version = [
       "sp1",
       sessionId || "",
       s ? s.version : 0,
       changed.Version(),
       dataChanged.Version(),
+      serverId,
       speedState.loadedAt,
       speedMoreOpen ? "o1" : "o0",
       I18n.Locale().id,
     ].join("|")
     return view.Memo("workbench-speed-pop", version, () => {
-      const session = sessionId ? Sessions.Get(sessionId) : null
+      const session = s
       if (!session || !sessionId) {
         return popoverCard([ui.text(T("session.noSession"), { size: 12, color: "text-weak" })])
       }
       const summary = speedSummaryFor(sessionId)
       const speedError = speedErrorFor(sessionId)
       if (!summary || summary.steps === 0) {
-        const loading = speedState.sessionId === sessionId && speedState.status === "loading"
+        const loading = speedMatches(sessionId) && speedState.status === "loading"
         return popoverCard([
           ui.row({ w: "full", gap: 6, align: "center" }, [
             loading ? ui.loader({ size: 12 }) : null,
@@ -987,7 +1110,7 @@ export default plugin.defineWindow((ctx) => {
           ]),
         ])
       }
-      const raw = currentOverview().sessions.find((x) => x.id === sessionId)
+      const raw = overviews.get(sessionServer(sessionId))?.sessions.find((x) => x.id === sessionId)
       const cumulative = raw && raw.tokens ? toUsage(raw.tokens) : null
       const totalTok = cumulative ? totalTokens(cumulative) : summary.totalTokens
       const promptTok = cumulative ? cumulative.input + cumulative.cacheRead + cumulative.cacheWrite : 0
@@ -1016,8 +1139,9 @@ export default plugin.defineWindow((ctx) => {
         ui.text(T("speed.title"), { size: 12, weight: "semibold", color: "text-strong" }),
         statRow(T("speed.turns"), turnsText),
         statRow(T("speed.actualModel"), modelLabel),
-        statRow(T("speed.totalTokens"), fmtTokens(totalTok)),
+        statRow(T(cumulative ? "speed.totalTokens" : "speed.sampleTokens"), fmtTokens(totalTok)),
         statRow(T("speed.cost"), fmtCost(cost)),
+        ui.text(T("speed.sampleScope"), { size: 11, color: "text-weak", wrap: true }),
         ui.divider({}),
         statRow(T("speed.avg"), fmtSpeed(summary.avgTps)),
         statRow(T("speed.peak"), fmtSpeed(summary.peakTps)),

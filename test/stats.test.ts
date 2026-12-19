@@ -74,7 +74,7 @@ test("cache hit and context math", () => {
 
 test("summarize counts root sessions only and filters by range", () => {
   const resolveModel = (providerId: string, modelId: string) => (modelId === "m1" ? "Model One" : "Model Two")
-  const week = summarize(sessions, { range: "7d", now: NOW, offsetSeconds: 0, resolveModel })
+  const week = summarize(sessions, { range: "7d", now: NOW, utcOffset: () => 0, resolveModel })
   assert.equal(week.count, 1)
   assert.equal(week.cost, 2)
   assert.equal(week.models.length, 1)
@@ -84,7 +84,7 @@ test("summarize counts root sessions only and filters by range", () => {
   assert.equal(week.recent[0].id, "root1")
   assert.equal(totalTokens(week.usage), 1010)
 
-  const month = summarize(sessions, { range: "30d", now: NOW, offsetSeconds: 0, resolveModel })
+  const month = summarize(sessions, { range: "30d", now: NOW, utcOffset: () => 0, resolveModel })
   assert.equal(month.count, 2)
   assert.equal(month.cost, 12)
   assert.deepEqual(month.models.map((m) => [m.name, m.sessions, m.cost]), [
@@ -93,14 +93,14 @@ test("summarize counts root sessions only and filters by range", () => {
   ])
   assert.equal(totalTokens(month.usage), 110 + 60 + 10 + 800 + 50)
 
-  const all = summarize(sessions, { range: "all", now: NOW, offsetSeconds: 0, resolveModel, recentLimit: 1 })
+  const all = summarize(sessions, { range: "all", now: NOW, utcOffset: () => 0, resolveModel, recentLimit: 1 })
   assert.equal(all.count, 2)
   assert.equal(all.recent.length, 1)
   assert.equal(all.models[0].name, "Model Two")
 })
 
 test("daily cost buckets root sessions by local day", () => {
-  const daily = dailyCost(sessions, 14, NOW, 0)
+  const daily = dailyCost(sessions, 14, NOW, () => 0)
   assert.equal(daily.values.length, 14)
   assert.equal(daily.labels[13], "19/12")
   assert.equal(daily.values[12], 2)
@@ -109,6 +109,15 @@ test("daily cost buckets root sessions by local day", () => {
   const shifted = dayIndex(Date.UTC(2026, 11, 18, 20, 0, 0), 7 * 3600)
   assert.equal(shifted, dayIndex(Date.UTC(2026, 11, 18, 20, 0, 0), 0) + 1)
   assert.equal(dayLabel(dayIndex(Date.UTC(2026, 0, 1, 12, 0, 0), 0)), "01/01")
+})
+
+test("daily cost uses the local offset in effect on each activity day", () => {
+  const transition = Date.UTC(2026, 2, 8, 7)
+  const utcOffset = (at: number) => (at < transition ? -5 : -4) * 3600
+  const now = Date.UTC(2026, 2, 9, 16)
+  const updated = Date.UTC(2026, 2, 8, 4, 30)
+  const daily = dailyCost([{ id: "s1", cost: 5, time: { updated } }], 3, now, utcOffset)
+  assert.deepEqual(daily.values, [5, 0, 0])
 })
 
 test("formatters", () => {
@@ -287,6 +296,17 @@ test("summarizeSpeed aggregates throughput, cache, tokens, tools and models", ()
   assert.deepEqual(short.series.map((x) => x.idx), [2, 3])
   assert.equal(summarizeSpeed([]).series.length, 0)
   assert.equal(summarizeSpeed([]).avgTps, null)
+})
+
+test("request totals include failures that produced no tokens", () => {
+  const result = summarizeSpeed([
+    step({ error: "timeout", model: { providerID: "p", id: "m" } }),
+    step({ type: "user" }),
+  ])
+  assert.equal(result.requestCount, 1)
+  assert.equal(result.errorCount, 1)
+  assert.equal(result.models[0].requests, 1)
+  assert.equal(result.samples.length, 0)
 })
 
 test("summarizeSpeed drops statistical outliers from the average", () => {

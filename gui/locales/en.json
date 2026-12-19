@@ -129,6 +129,8 @@
   "speed.output": "Output (incl. reasoning)",
   "speed.peak": "Peak speed",
   "speed.requests": "Requests",
+  "speed.sampleScope": "Speed and detailed statistics use up to the 20 most recent assistant responses.",
+  "speed.sampleTokens": "Tokens in the sample",
   "speed.retries": "Auto retries",
   "speed.seriesCache": "Cache hit (%)",
   "speed.seriesSpeed": "Speed (tok/s)",

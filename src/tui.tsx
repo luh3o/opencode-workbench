@@ -107,6 +107,10 @@ function Pill(props: { sessionID: string }) {
   )
 }
 
+function utcOffset(at: number): number {
+  return -new Date(at).getTimezoneOffset() * 60
+}
+
 function TodayCost() {
   const context = usePlugin()
   const theme = context.theme
@@ -116,7 +120,7 @@ function TodayCost() {
     rev()
     const now = Date.now()
     const sessions = context.data.session.list() as unknown as RawSession[]
-    return dailyCost(sessions, 1, now, -new Date(now).getTimezoneOffset() * 60).values[0] || 0
+    return dailyCost(sessions, 1, now, utcOffset).values[0] || 0
   })
   return (
     <Show when={total() > 0}>
@@ -162,7 +166,7 @@ function UsagePage(props: { range: Range; onCycle: () => void }) {
     return summarize(sessions, {
       range: props.range,
       now,
-      offsetSeconds: -new Date(now).getTimezoneOffset() * 60,
+      utcOffset,
       recentLimit: 6,
       resolveModel: (providerId: string, modelId: string) => {
         const found = models.find((m) => m.providerID === providerId && (m.modelID === modelId || m.id === modelId))

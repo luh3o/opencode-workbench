@@ -129,6 +129,8 @@
   "speed.output": "Đầu ra (gồm suy luận)",
   "speed.peak": "Tốc độ tối đa",
   "speed.requests": "Số yêu cầu",
+  "speed.sampleScope": "Tốc độ và thống kê chi tiết dùng tối đa 20 phản hồi gần nhất của trợ lý.",
+  "speed.sampleTokens": "Token trong mẫu",
   "speed.retries": "Tự động thử lại",
   "speed.seriesCache": "Trúng cache (%)",
   "speed.seriesSpeed": "Tốc độ (tok/s)",

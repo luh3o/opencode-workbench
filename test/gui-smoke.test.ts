@@ -107,6 +107,7 @@ function makeSession(overrides: any) {
 }
 
 function harness(overview: any[]) {
+  delayed.length = 0
   const state: any = {
     now: NOW,
     offset: OFFSET,
@@ -271,18 +272,23 @@ const renderSlot = (h: any, item: any, props: any) => {
 
 test("setup registers every contribution and loads paginated overview", async () => {
   const overview: any[] = []
-  for (let i = 0; i < 120; i++) overview.push(makeSession({ id: "r" + i, cost: 1, time: { created: NOW - DAY, updated: NOW - DAY } }))
+  for (let i = 0; i < 1001; i++) overview.push(makeSession({ id: "r" + i, cost: 1, time: { created: NOW - DAY, updated: NOW - DAY } }))
   const h = harness(overview)
   setup(h.ctx)
   await flush()
 
-  assert.equal(h.state.requests.length, 2)
+  assert.equal(h.state.requests.length, 11)
   assert.match(h.state.requests[0], /^\/api\/session\?limit=100&order=desc$/)
   assert.match(h.state.requests[1], /cursor=100/)
+  assert.match(h.state.requests[10], /cursor=1000/)
 
   const ring = contribution(h, "slot", (spec: any) => spec.at === "composer.toolbar")
   const slot = contribution(h, "slot", (spec: any) => spec.at === "session.message.footer")
   const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const renderPanel = () => panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
+  find(renderPanel(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  find(renderPanel(), (node) => node.kind === "segmented").props.onChange({ value: "all" })
+  assert.ok(texts(renderPanel()).includes("$1001"))
   const page = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
   const commands = h.log.contributions.filter((item: any) => item.kind === "command")
   const themes = h.log.contributions.filter((item: any) => item.kind === "theme")
@@ -480,7 +486,7 @@ test("activity shows the latest 20 execution failures and opens the affected ses
   h.state.confirm = true
   await find(tree, (node) => node.kind === "button" && node.props.text === vi["activity.clearFailures"]).props.onPress({})
   assert.deepEqual(h.stores.failures.Get(), [])
-  delayed.shift()!()
+  assert.equal(delayed.length, 0, "failures on another server do not schedule overview refreshes")
 })
 
 test("message menu forks before the selected message and opens the child", async () => {
@@ -718,9 +724,9 @@ test("live events refresh the panel and trigger a throttled reload", async () =>
   assert.equal(h.state.requests.length, 1)
   assert.equal(delayed.length, 0)
 
-  h.eventSignals.get("session.usage.updated").Fire({ data: { sessionID: "s1" } })
+  h.eventSignals.get("session.usage.updated").Fire({ serverId: "local", data: { sessionID: "s1" } })
   assert.equal(delayed.length, 1)
-  h.eventSignals.get("session.usage.updated").Fire({ data: { sessionID: "s1" } })
+  h.eventSignals.get("session.usage.updated").Fire({ serverId: "local", data: { sessionID: "s1" } })
   assert.equal(delayed.length, 1, "bursts are coalesced")
 
   const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
@@ -736,11 +742,12 @@ test("live events refresh the panel and trigger a throttled reload", async () =>
   const textsAfter = texts(panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" }))
   assert.ok(textsAfter.includes("$4.00"))
 
-  // A reload within 10 seconds of the last one only redraws.
-  h.eventSignals.get("session.usage.updated").Fire({ data: { sessionID: "s1" } })
+  // Activity within 10 seconds defers the reload until the throttle expires.
+  h.eventSignals.get("session.usage.updated").Fire({ serverId: "local", data: { sessionID: "s1" } })
   delayed.shift()!()
   await flush()
   assert.equal(h.state.requests.length, 2)
+  assert.equal(delayed.length, 1)
 })
 
 test("overview isolates paginated requests and stale totals when switching servers", async () => {
@@ -764,12 +771,34 @@ test("overview isolates paginated requests and stale totals when switching serve
   h.state.server = "remote"
   h.state.serversChanged.Fire()
   assert.ok(!texts(render()).includes("$12.00"))
+  h.state.server = "local"
+  h.state.serversChanged.Fire()
+  h.state.server = "remote"
+  h.state.serversChanged.Fire()
   finishPage({ ok: true, json: { data: [], cursor: { next: "local-only" } } })
   await flush()
-  assert.deepEqual(requests, ["local", "local", "remote"].map((server) => ({
+  assert.deepEqual(requests, ["local", "local", "remote", "remote"].map((server) => ({
     path: "/api/session?limit=100&order=desc", server,
   })))
   assert.ok(!texts(render()).includes("$12.00"))
+  h.state.server = "local"
+  h.state.serversChanged.Fire()
+  finishPage({ ok: true, json: { data: [makeSession({ id: "s1", cost: 24 })] } })
+  await flush()
+  assert.ok(texts(render()).includes("$24.00"))
+  assert.equal(requests.at(-1)?.server, "local")
+})
+
+test("overview stops when the server repeats a pagination cursor", async () => {
+  const h = harness([])
+  h.state.respond = () => ({ ok: true, json: { data: [], cursor: { next: "repeat" } } })
+  setup(h.ctx)
+  await flush()
+  assert.equal(h.state.requests.length, 2)
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  assert.ok(texts(render()).some((text) => text.includes("Repeated session cursor")))
 })
 
 test("overview lets a slow automatic refresh finish during continued activity", async () => {
@@ -780,7 +809,7 @@ test("overview lets a slow automatic refresh finish during continued activity", 
   h.state.respond = () => new Promise((resolve) => { finishPage = resolve })
   for (const elapsed of [15000, 30000, 45000]) {
     h.state.now = NOW + elapsed
-    h.eventSignals.get("session.usage.updated").Fire({ data: { sessionID: "s1" } })
+    h.eventSignals.get("session.usage.updated").Fire({ serverId: "local", data: { sessionID: "s1" } })
     delayed.shift()!()
   }
   assert.equal(h.state.requests.length, 2)
@@ -795,6 +824,478 @@ test("overview lets a slow automatic refresh finish during continued activity", 
   const output = texts(render())
   assert.ok(output.includes("$7.00"))
   assert.ok(output.includes(vi["overview.byModel"]))
+})
+
+test("queued activity waits for the overview throttle after a fast response", async () => {
+  const h = harness([])
+  let finishPage!: (value: unknown) => void
+  h.state.respond = () => new Promise((resolve) => { finishPage = resolve })
+  setup(h.ctx)
+  const usage = h.eventSignals.get("session.usage.updated")
+  usage.Fire({ serverId: "remote", data: { sessionID: "s1" } })
+  assert.equal(delayed.length, 0)
+  usage.Fire({ serverId: "local", data: { sessionID: "s1" } })
+  h.state.now = NOW + 1000
+  delayed.shift()!()
+  h.state.respond = null
+  finishPage({ ok: true, json: { data: [] } })
+  await flush()
+  assert.equal(h.state.requests.length, 1)
+  assert.equal(delayed.length, 1)
+  h.state.now = NOW + 10000
+  delayed.shift()!()
+  await flush()
+  assert.equal(h.state.requests.length, 2)
+})
+
+test("large overview refreshes only changed sessions and keeps server totals separate", async (t) => {
+  const h = harness([])
+  const remote = Array.from({ length: 10000 }, (_, i) => makeSession({ id: "r" + i, cost: 1 }))
+  const local = [makeSession({ id: "r0", cost: 200 })]
+  const requests: { server: string; cursor: number }[] = []
+  let resumeLocal!: () => void
+  h.state.respond = async (path, _method, _body, options) => {
+    const server = options.server
+    const cursor = Number(new URL(path, "http://test.invalid").searchParams.get("cursor") ?? 0)
+    requests.push({ server, cursor })
+    if (requests.length === 1) await new Promise<void>((resolve) => { resumeLocal = resolve })
+    const sessions = server === "remote" ? remote : local
+    return { ok: true, json: {
+      data: sessions.slice(cursor, cursor + 100),
+      cursor: { next: cursor + 100 < sessions.length ? String(cursor + 100) : undefined },
+    } }
+  }
+  setup(h.ctx)
+  h.state.server = "remote"
+  h.state.serversChanged.Fire()
+  await flush()
+  resumeLocal()
+  await flush()
+  assert.equal(requests.filter((request) => request.server === "remote").length, 100)
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "r0", directory: "D:/" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  find(render(), (node) => node.kind === "segmented").props.onChange({ value: "all" })
+  assert.ok(texts(render()).includes("$10000"))
+
+  const usage = h.eventSignals.get("session.usage.updated")
+  for (let second = 1; second <= 30; second++) {
+    h.state.now = NOW + second * 1000
+    remote[0] = makeSession({ id: "r0", cost: 1 + second })
+    usage.Fire({ serverId: "remote", data: { sessionID: "r0" } })
+    usage.Fire({ serverId: "local", data: { sessionID: "r0" } })
+    for (const run of delayed.splice(0)) run()
+    await flush()
+  }
+  const background = requests.slice(101)
+  assert.deepEqual(background, Array.from({ length: 3 }, () => ({ server: "remote", cursor: 0 })))
+  assert.ok(texts(render()).includes("$10030"))
+  t.diagnostic("10000 remote sessions: 100 initial pages, 3 background pages in 30s, remote total $10030")
+
+  h.state.now = NOW + 40000
+  remote.pop()
+  h.eventSignals.get("session.deleted").Fire({ serverId: "remote", data: { sessionID: "r9999" } })
+  delayed.shift()!()
+  await flush()
+  assert.equal(requests.length, 204, "a missing session reconciles against the complete history")
+  assert.ok(texts(render()).includes("$10029"))
+  t.diagnostic("Deleted session: full reconciliation removes $1 from the remote total")
+
+  h.state.server = "local"
+  h.state.serversChanged.Fire()
+  await flush()
+  assert.ok(texts(render()).includes("$200.00"))
+  t.diagnostic("Switch back to local server: total $200 despite the same session id")
+})
+
+test("deletion during pagination wins over a stale page and matches a full reload", async (t) => {
+  const overview = Array.from({ length: 101 }, (_, i) => makeSession({ id: "s" + i, cost: 1 }))
+  const h = harness(overview)
+  setup(h.ctx)
+  await flush()
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "s0", directory: "D:/" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  assert.ok(texts(render()).includes("$101.00"))
+
+  let finishPage!: () => void
+  h.state.respond = (path) => path.includes("cursor=")
+    ? new Promise((resolve) => { finishPage = () => resolve({ ok: true, json: { data: [overview[100]] } }) })
+    : { ok: true, json: { data: overview.slice(0, 100), cursor: { next: "100" } } }
+  h.state.now = NOW + 10000
+  h.eventSignals.get("session.usage.updated").Fire({ serverId: "local", data: { sessionID: "s100" } })
+  delayed.shift()!()
+  await flush()
+  h.state.overview = overview.slice(0, 100)
+  h.eventSignals.get("session.deleted").Fire({ serverId: "local", data: { sessionID: "s100" } })
+  finishPage()
+  await flush()
+  assert.ok(texts(render()).includes("$100.00"))
+  assert.ok(!texts(render()).includes("$101.00"))
+
+  h.state.respond = null
+  h.ctx.services.Server.Connected.Fire(true)
+  await flush()
+  assert.ok(texts(render()).includes("$100.00"))
+  t.diagnostic("Deleted session: stale page and full reload both yield $100 after removal")
+})
+
+test("HTTP error between background pages keeps totals intact until a full reload", async (t) => {
+  const overview = Array.from({ length: 101 }, (_, i) => makeSession({ id: "s" + i, cost: 1 }))
+  const h = harness(overview)
+  setup(h.ctx)
+  await flush()
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "s0", directory: "D:/" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+
+  const updated = overview.slice()
+  updated[0] = makeSession({ id: "s0", cost: 11 })
+  updated[100] = makeSession({ id: "s100", cost: 21 })
+  h.state.respond = (path) => path.includes("cursor=")
+    ? { ok: false, status: 503 }
+    : { ok: true, json: { data: updated.slice(0, 100), cursor: { next: "100" } } }
+  h.state.now = NOW + 10000
+  const usage = h.eventSignals.get("session.usage.updated")
+  for (const sessionID of ["s0", "s100"]) usage.Fire({ serverId: "local", data: { sessionID } })
+  delayed.shift()!()
+  await flush()
+  assert.ok(texts(render()).some((text) => text.includes("HTTP 503")))
+  assert.ok(texts(render()).includes("$101.00"))
+  assert.ok(!texts(render()).includes("$111.00"))
+
+  h.state.overview = updated
+  h.state.respond = null
+  h.state.now = NOW + 20000
+  usage.Fire({ serverId: "local", data: { sessionID: "s0" } })
+  delayed.shift()!()
+  await flush()
+  assert.ok(texts(render()).includes("$131.00"))
+  assert.ok(!texts(render()).some((text) => text.includes("HTTP 503")))
+  h.ctx.services.Server.Connected.Fire(true)
+  await flush()
+  assert.ok(texts(render()).includes("$131.00"))
+  t.diagnostic("HTTP 503: previous $101 retained; recovery and full reload both yield $131")
+})
+
+test("overview reconciles when a changed session moves across pages", async (t) => {
+  for (const overlap of [true, false]) {
+    const overview = Array.from({ length: 101 }, (_, i) => makeSession({ id: "s" + i, cost: 1 }))
+    const h = harness(overview)
+    setup(h.ctx)
+    await flush()
+    const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+    const render = () => panel.spec.render(h.view, { sessionId: "s0", directory: "D:/" })
+    find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+    find(render(), (node) => node.kind === "segmented").props.onChange({ value: "all" })
+    const assertTotals = () => {
+      const output = texts(render())
+      assert.ok(output.includes("101"), "session count")
+      assert.ok(output.includes("$110.00"), "total after the moved session changes cost")
+    }
+
+    let pages = 0
+    const reordered = [makeSession({ id: "s100", cost: 10 }), ...overview.slice(0, 100)]
+    h.state.respond = (path) => {
+      const offset = path.includes("cursor=") ? 100 : 0
+      const data = pages === 0 ? overview.slice(0, 100)
+        : pages === 1 ? (overlap ? [overview[99]] : [])
+        : reordered.slice(offset, offset + 100)
+      pages++
+      return { ok: true, json: { data, cursor: { next: offset === 0 ? "100" : undefined } } }
+    }
+    h.state.now = NOW + 10000
+    h.eventSignals.get("session.usage.updated").Fire({ serverId: "local", data: { sessionID: "s100" } })
+    delayed.shift()!()
+    await flush()
+    assertTotals()
+    assert.equal(pages, 4, "one reconciliation from the first page")
+
+    h.state.respond = null
+    h.state.overview = reordered
+    h.ctx.services.Server.Connected.Fire(true)
+    await flush()
+    assertTotals()
+    if (overlap) {
+      pages = 0
+      h.state.respond = (path) => {
+        pages++
+        return path.includes("cursor=")
+          ? { ok: true, json: { data: [reordered[99]] } }
+          : { ok: true, json: { data: reordered.slice(0, 100), cursor: { next: "100" } } }
+      }
+      h.ctx.services.Server.Connected.Fire(true)
+      await flush()
+      assert.equal(pages, 4, "persistent overlaps stop after one retry")
+      assert.ok(texts(render()).some((text) => text.includes("Session pagination changed during refresh")))
+      assertTotals()
+      t.diagnostic("Persistent overlap: retained 101 sessions and $110 after one retry")
+    }
+    t.diagnostic(`Pagination with ${overlap ? "an overlapping row" : "an omitted changed row"}: 101 sessions and $110, matching a stable full reload`)
+  }
+})
+
+test("a new session omitted by pagination is included before totals are published", async (t) => {
+  for (const createdDuringLoad of [false, true]) {
+    const overview = Array.from({ length: 101 }, (_, i) => makeSession({ id: "s" + i, cost: 1 }))
+    const h = harness(overview)
+    setup(h.ctx)
+    await flush()
+    const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+    const render = () => panel.spec.render(h.view, { sessionId: "s0", directory: "D:/" })
+    find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+    find(render(), (node) => node.kind === "segmented").props.onChange({ value: "all" })
+    assert.ok(texts(render()).includes("101"))
+
+    const current = [makeSession({ id: "new", cost: 10 }), ...overview]
+    let pages = 0
+    let finishPage!: () => void
+    h.state.respond = (path) => {
+      const offset = path.includes("cursor=") ? 100 : 0
+      const snapshot = pages++ < 2 ? overview : current
+      const response = { ok: true, json: {
+        data: snapshot.slice(offset, offset + 100),
+        cursor: { next: offset === 0 ? "100" : undefined },
+      } }
+      if (pages === 2 && createdDuringLoad) {
+        return new Promise((resolve) => { finishPage = () => resolve(response) })
+      }
+      return response
+    }
+    const create = () => h.eventSignals.get("session.created").Fire({ serverId: "local", data: { sessionID: "new" } })
+    h.state.now = NOW + 10000
+    if (createdDuringLoad) {
+      h.eventSignals.get("session.usage.updated").Fire({ serverId: "local", data: { sessionID: "s100" } })
+      delayed.shift()!()
+      await flush()
+      create()
+      finishPage()
+    } else {
+      create()
+      delayed.shift()!()
+    }
+    await flush()
+    assert.equal(pages, 4, "retry from page one even without an overlapping row")
+    const assertTotals = () => {
+      assert.ok(texts(render()).includes("102"))
+      assert.ok(texts(render()).includes("$111.00"))
+    }
+    assertTotals()
+    h.state.respond = null
+    h.state.overview = current
+    h.ctx.services.Server.Connected.Fire(true)
+    await flush()
+    assertTotals()
+  }
+  t.diagnostic("Creation before and between pages: 102 sessions and $111, matching a stable full reload")
+})
+
+test("overview includes an existing session updated between pages without an overlap", async (t) => {
+  const overview = Array.from({ length: 102 }, (_, i) => makeSession({ id: "s" + i, cost: 1 }))
+  const h = harness(overview)
+  setup(h.ctx)
+  await flush()
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "s0", directory: "D:/" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  find(render(), (node) => node.kind === "segmented").props.onChange({ value: "all" })
+  assert.ok(texts(render()).includes("$102.00"))
+
+  const reordered = [makeSession({ id: "s101", cost: 10 }), ...overview.slice(0, 101)]
+  let pages = 0
+  let finishPage!: () => void
+  h.state.respond = (path) => {
+    const offset = path.includes("cursor=") ? 100 : 0
+    const snapshot = pages++ < 2 ? overview.slice(0, 101) : reordered
+    const response = { ok: true, json: {
+      data: snapshot.slice(offset, offset + 100),
+      cursor: { next: offset === 0 ? "100" : undefined },
+    } }
+    if (pages === 2) return new Promise((resolve) => { finishPage = () => resolve(response) })
+    return response
+  }
+  h.state.now = NOW + 10000
+  const usage = h.eventSignals.get("session.usage.updated")
+  usage.Fire({ serverId: "local", data: { sessionID: "s100" } })
+  delayed.shift()!()
+  await flush()
+  usage.Fire({ serverId: "local", data: { sessionID: "s101" } })
+  finishPage()
+  await flush()
+  assert.equal(pages, 4, "the late update requires a retry from the first page")
+  const assertTotals = () => {
+    assert.ok(texts(render()).includes("102"))
+    assert.ok(texts(render()).includes("$111.00"))
+  }
+  assertTotals()
+
+  h.state.respond = null
+  h.state.overview = reordered
+  h.ctx.services.Server.Connected.Fire(true)
+  await flush()
+  assertTotals()
+  t.diagnostic("Existing session updated between pages without overlap: 102 sessions and $111, matching a full reload")
+})
+
+for (const heldPage of [1, 2]) {
+  test("overview retries a stale cost when page " + heldPage + " is in flight", async (t) => {
+    const overview = Array.from({ length: 101 }, (_, i) => makeSession({ id: "s" + i, cost: 1 }))
+    const h = harness(overview)
+    setup(h.ctx)
+    await flush()
+    const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+    const render = () => panel.spec.render(h.view, { sessionId: "s0", directory: "D:/" })
+    find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+    find(render(), (node) => node.kind === "segmented").props.onChange({ value: "all" })
+    assert.ok(texts(render()).includes("$101.00"))
+
+    const updated = [makeSession({ id: "s0", cost: 10 }), ...overview.slice(1)]
+    let pages = 0
+    let finishPage!: () => void
+    h.state.respond = (path) => {
+      const offset = path.includes("cursor=") ? 100 : 0
+      const snapshot = pages++ < heldPage ? overview : updated
+      const response = { ok: true, json: {
+        data: snapshot.slice(offset, offset + 100),
+        cursor: { next: offset === 0 ? "100" : undefined },
+      } }
+      if (pages === heldPage) return new Promise((resolve) => { finishPage = () => resolve(response) })
+      return response
+    }
+    h.state.now = NOW + 10000
+    const usage = h.eventSignals.get("session.usage.updated")
+    usage.Fire({ serverId: "local", data: { sessionID: "s100" } })
+    delayed.shift()!()
+    await flush()
+    usage.Fire({ serverId: "local", data: { sessionID: "s0" } })
+    finishPage()
+    await flush()
+    assert.equal(pages, heldPage + 2, "retry when an updated session has a stale row")
+    const assertTotals = () => {
+      assert.ok(texts(render()).includes("101"))
+      assert.ok(texts(render()).includes("$110.00"))
+    }
+    assertTotals()
+
+    h.state.respond = null
+    h.state.overview = updated
+    h.ctx.services.Server.Connected.Fire(true)
+    await flush()
+    assertTotals()
+    t.diagnostic("Cost update while page " + heldPage + " is in flight: 101 sessions and $110, matching a full reload")
+  })
+}
+
+for (const failure of ["HTTP 503", "Connection lost"]) {
+  test("overview recovers from " + failure + " during a retry without another event", async (t) => {
+    const overview = Array.from({ length: 101 }, (_, i) => makeSession({ id: "s" + i, cost: 1 }))
+    const h = harness(overview)
+    setup(h.ctx)
+    await flush()
+    const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+    const render = () => panel.spec.render(h.view, { sessionId: "s0", directory: "D:/" })
+    find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+    find(render(), (node) => node.kind === "segmented").props.onChange({ value: "all" })
+
+    let finishPage!: () => void
+    let requests = 0
+    h.state.respond = () => {
+      if (++requests > 1) {
+        if (failure === "HTTP 503") return { ok: false, status: 503 }
+        throw new Error(failure)
+      }
+      return new Promise((resolve) => {
+        finishPage = () => resolve({ ok: true, json: { data: overview.slice(0, 100), cursor: { next: "100" } } })
+      })
+    }
+    h.state.now = NOW + 10000
+    const usage = h.eventSignals.get("session.usage.updated")
+    usage.Fire({ serverId: "local", data: { sessionID: "s0" } })
+    delayed.shift()!()
+    await flush()
+    usage.Fire({ serverId: "local", data: { sessionID: "s0" } })
+    delayed.shift()!()
+    finishPage()
+    await flush()
+    assert.equal(requests, 2, "the stale response triggered a failed retry")
+    assert.ok(texts(render()).some((text) => text.includes(failure)))
+    assert.ok(texts(render()).includes("$101.00"))
+
+    h.state.overview = [makeSession({ id: "s0", cost: 10 }), ...overview.slice(1)]
+    h.state.respond = null
+    h.state.now = NOW + 20000
+    assert.equal(delayed.length, 1, "keep one refresh scheduled without a new activity event")
+    delayed.shift()!()
+    await flush()
+    const assertTotals = () => {
+      assert.ok(texts(render()).includes("101"))
+      assert.ok(texts(render()).includes("$110.00"))
+      assert.ok(!texts(render()).some((text) => text.includes(failure)))
+    }
+    assertTotals()
+    assert.equal(delayed.length, 0, "a successful refresh clears the retry")
+    h.ctx.services.Server.Connected.Fire(true)
+    await flush()
+    assertTotals()
+    t.diagnostic(failure + " during retry: retained $101; recovered without an event to 101 sessions and $110, matching a full reload")
+  })
+}
+
+test("an overview retry that fails after switching servers keeps its own queued work", async (t) => {
+  const h = harness([makeSession({ id: "s0", cost: 1 })])
+  setup(h.ctx)
+  await flush()
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "s0", directory: "D:/" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  const show = (server: string) => {
+    h.state.server = server
+    h.state.serversChanged.Fire()
+  }
+  let finishPage!: () => void
+  let failRetry!: () => void
+  let requestsOnA = 0
+  let recovered = false
+  const success = (cost: number) => ({ ok: true, json: { data: [makeSession({ id: "s0", cost })] } })
+  const unavailable = { ok: false, status: 503 }
+  h.state.respond = (_path, _method, _body, options) => {
+    if (options.server === "remote") return success(200)
+    if (++requestsOnA === 1) return new Promise((resolve) => { finishPage = () => resolve(success(1)) })
+    if (requestsOnA === 2) return new Promise((resolve) => { failRetry = () => resolve(unavailable) })
+    return recovered ? success(10) : unavailable
+  }
+  h.state.now = NOW + 10000
+  const updateA = () => h.eventSignals.get("session.usage.updated").Fire({ serverId: "local", data: { sessionID: "s0" } })
+  updateA()
+  delayed.shift()!()
+  updateA()
+  delayed.shift()!()
+  finishPage()
+  await flush()
+  assert.equal(requestsOnA, 2)
+
+  show("remote")
+  await flush()
+  failRetry()
+  await flush()
+  assert.ok(texts(render()).includes("$200.00"))
+  assert.ok(!texts(render()).some((text) => text.includes("HTTP 503")))
+
+  // A can still be unavailable on the first request when switching back.
+  show("local")
+  await flush()
+  assert.ok(texts(render()).includes("$1.00"))
+  assert.equal(delayed.length, 1, "A retains a retry without another activity event")
+  recovered = true
+  h.state.now += 10000
+  delayed.shift()!()
+  await flush()
+  assert.ok(texts(render()).includes("$10.00"))
+  assert.ok(!texts(render()).some((text) => text.includes("HTTP 503")))
+  h.ctx.services.Server.Connected.Fire(true)
+  await flush()
+  assert.ok(texts(render()).includes("$10.00"))
+  t.diagnostic("A returned HTTP 503 while B was selected: B stayed at $200; A recovered to $10 without an activity event, matching a full reload")
 })
 
 test("working frame beam follows the routed session and its settings", async () => {
@@ -1068,6 +1569,27 @@ test("speed views distinguish failed loads and mark cached samples as stale", as
   assert.ok(find(node, (child: any) => child.kind === "box").props.help.includes(stale))
 })
 
+test("speed pins each request to the routed server even for identical session ids", async () => {
+  const h = harness([])
+  const requests = new Map<string, (value: unknown) => void>()
+  h.state.respond = (path, _method, _body, options) => path.includes("/message")
+    ? new Promise((resolve) => requests.set(options.server, resolve))
+    : { ok: true, json: { data: [] } }
+  h.state.routed = { id: "s1", serverId: "local" }
+  setup(h.ctx)
+  h.state.routed = { id: "s1", serverId: "remote" }
+  h.state.routedChanged.Fire()
+  assert.deepEqual([...requests.keys()], ["local", "remote"])
+  const gauge = contribution(h, "slot", (spec: any) => spec.id === "speed-gauge")
+  const render = () => gauge.spec.render(h.view, { sessionId: "s1" })
+  requests.get("remote")!({ ok: true, json: { data: speedMessages } })
+  await flush()
+  assert.ok(texts(render()).includes("125.0 tok/s"))
+  requests.get("local")!({ ok: true, json: { data: [] } })
+  await flush()
+  assert.ok(texts(render()).includes("125.0 tok/s"))
+})
+
 test("speed gauge follows routed session speed and opens the session popover", async () => {
   const overview = [
     makeSession({
@@ -1158,6 +1680,7 @@ test("speed gauge follows routed session speed and opens the session popover", a
   assert.equal(menu.props.shadow, "floating")
   const menuTexts = texts(menu)
   assert.ok(menuTexts.includes(vi["speed.title"]))
+  assert.ok(menuTexts.includes(vi["speed.sampleScope"]))
   assert.ok(menuTexts.includes("2 / 3"), "user turns / assistant steps come from the timeline")
   assert.ok(menuTexts.includes("Model Two"))
   assert.ok(menuTexts.includes("500"), "total tokens use the session overview when available")
@@ -1205,12 +1728,12 @@ test("speed gauge follows routed session speed and opens the session popover", a
   h.state.now = NOW + 6000
   const beforeEnd = h.state.requests.length
   const timersBeforeEnd = delayed.length
-  h.eventSignals.get("session.execution.succeeded").Fire({ data: { sessionID: "other" } })
+  h.eventSignals.get("session.execution.succeeded").Fire({ serverId: "local", data: { sessionID: "other" } })
   await flush()
   assert.equal(h.state.requests.length, beforeEnd)
   assert.equal(delayed.length, timersBeforeEnd + 1, "activity schedules one debounce timer")
   const pendingActivity = delayed[delayed.length - 1]
-  h.eventSignals.get("session.execution.succeeded").Fire({ data: { sessionID: "s2" } })
+  h.eventSignals.get("session.execution.succeeded").Fire({ serverId: "local", data: { sessionID: "s2" } })
   await flush()
   assert.equal(h.state.requests.length, beforeEnd + 1)
   assert.equal(delayed.length, timersBeforeEnd + 1, "pending activity is coalesced")
@@ -1222,13 +1745,13 @@ test("speed gauge follows routed session speed and opens the session popover", a
   await flush()
   const beforeActivity = speedRequests()
   const timersBeforeStep = delayed.length
-  h.eventSignals.get("session.step.ended").Fire({ data: { sessionID: "s2" } })
+  h.eventSignals.get("session.step.ended").Fire({ serverId: "local", data: { sessionID: "s2" } })
   assert.equal(delayed.length, timersBeforeStep + 1, "activity is debounced")
   delayed[delayed.length - 1]()
   await flush()
   assert.equal(speedRequests(), beforeActivity, "throttled within 4 seconds")
   h.state.now = NOW + 20000
-  h.eventSignals.get("session.step.ended").Fire({ data: { sessionID: "s2" } })
+  h.eventSignals.get("session.step.ended").Fire({ serverId: "local", data: { sessionID: "s2" } })
   delayed[delayed.length - 1]()
   await flush()
   assert.equal(speedRequests(), beforeActivity + 1, "refresh after the throttle window")

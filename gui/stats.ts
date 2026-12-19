@@ -146,8 +146,8 @@ export function dayLabel(day: number): string {
 }
 
 /** Cost per local day for the last `days` days, oldest first, covering root sessions only. */
-export function dailyCost(sessions: RawSession[], days: number, now: number, offsetSeconds: number): { labels: string[]; values: number[] } {
-  const today = dayIndex(now, offsetSeconds);
+export function dailyCost(sessions: RawSession[], days: number, now: number, utcOffset: (at: number) => number): { labels: string[]; values: number[] } {
+  const today = dayIndex(now, utcOffset(now));
   const first = today - days + 1;
   const sums: number[] = [];
   for (let i = 0; i < days; i++) sums.push(0);
@@ -155,7 +155,7 @@ export function dailyCost(sessions: RawSession[], days: number, now: number, off
     if (s.parentID) continue;
     const at = s.time && (s.time.updated || s.time.created);
     if (!at) continue;
-    const idx = dayIndex(at, offsetSeconds) - first;
+    const idx = dayIndex(at, utcOffset(at)) - first;
     if (idx >= 0 && idx < days) sums[idx] += num(s.cost);
   }
   const labels: string[] = [];
@@ -166,7 +166,7 @@ export function dailyCost(sessions: RawSession[], days: number, now: number, off
 export type SummarizeOptions = {
   range: Range;
   now: number;
-  offsetSeconds: number;
+  utcOffset: (at: number) => number;
   resolveModel?: (providerId: string, modelId: string) => string | undefined;
   recentLimit?: number;
 };
@@ -225,7 +225,7 @@ export function summarize(sessions: RawSession[], opts: SummarizeOptions): Summa
     cacheHit: cacheHitRate(usage),
     models,
     recent,
-    daily: dailyCost(roots, 14, now, opts.offsetSeconds),
+    daily: dailyCost(roots, 14, now, opts.utcOffset),
   };
 }
 
@@ -391,7 +391,6 @@ export function summarizeSpeed(messages: SpeedMessage[], limit = 14): SpeedSumma
   const samples: SpeedSample[] = []
   const modelMap: Record<string, any> = {}
   let steps = 0
-  let requestCount = 0
   let errorCount = 0
   let retries = 0
   let toolCount = 0
@@ -443,7 +442,6 @@ export function summarizeSpeed(messages: SpeedMessage[], limit = 14): SpeedSumma
       if (sample) {
         sample.idx = samples.length + 1
         samples.push(sample)
-        requestCount++
         const start = sample.timestamp
         const end = num(step.time && step.time.streamed) > 0 ? num(step.time && step.time.streamed) : num(step.time && step.time.completed)
         if (end > start) modelTimeMs += end - start
@@ -544,7 +542,7 @@ export function summarizeSpeed(messages: SpeedMessage[], limit = 14): SpeedSumma
 
   return {
     steps,
-    requestCount,
+    requestCount: steps,
     errorCount,
     retries,
     toolCount,
