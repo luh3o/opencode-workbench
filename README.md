@@ -19,9 +19,19 @@ OpenCode Workbench adds context usage, model speed and session statistics to Ope
 
 ### Animated border
 
-![The animated border sweeping around the top corner of the conversation pane](docs/images/desktop-beam.gif)
+All three effect areas, recorded on OpenCode Desktop with conversation text and session names hidden. To try them, open **Workbench settings → Effects**, pick an **Effect area**, and turn on **Preview**.
 
-*Live Desktop capture, cropped to the border. Open Workbench settings → Effects → Preview to try it.*
+#### Messages
+
+![Animated beam following the perimeter of the message area above the composer](docs/images/desktop-beam-messages.gif)
+
+#### Working frame
+
+![Animated beam running around the outside of the full working frame](docs/images/desktop-beam-working-frame.gif)
+
+#### Sidebar
+
+![Animated beam following the full perimeter of the left sidebar](docs/images/desktop-beam-sidebar.gif)
 
 ## Install on Windows
 

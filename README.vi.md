@@ -19,9 +19,19 @@ OpenCode Workbench là tiện ích do [Luh3o](https://github.com/luh3o) phát tr
 
 ### Viền sáng khi xử lý
 
-![Vệt sáng đổi màu chạy qua góc trên của vùng tin nhắn](docs/images/desktop-beam.gif)
+Ba chế độ được quay trực tiếp trên OpenCode Desktop. Nội dung chat và tên phiên đã được che. Để thử, vào **Cài đặt Workbench → Hiệu ứng**, chọn **Vùng đặt viền sáng** rồi bật **Xem thử**.
 
-*Quay trực tiếp trên Desktop và cắt lấy vùng viền. Mở Cài đặt Workbench → Hiệu ứng → Xem thử để xem hiệu ứng.*
+#### Vùng tin nhắn
+
+![Viền sáng chạy quanh vùng tin nhắn phía trên ô nhập](docs/images/desktop-beam-messages.gif)
+
+#### Toàn khung làm việc
+
+![Viền sáng chạy quanh mép ngoài của toàn khung làm việc](docs/images/desktop-beam-working-frame.gif)
+
+#### Thanh bên
+
+![Viền sáng chạy quanh toàn bộ mép thanh bên trái](docs/images/desktop-beam-sidebar.gif)
 
 ## Cài đặt trên Windows
 
