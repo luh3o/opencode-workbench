@@ -53,15 +53,17 @@ If Workbench is already linked in your OpenCode plugins folder, keep the existin
 2. Approve the `shaders` permission if you want the animated border. Desktop may ask you to approve the updated files again after an update.
 3. To update a clone, run `git pull` in the source folder and reload the plugin.
 
+If you're upgrading from the first Workbench build, use **Copy settings JSON** before updating. After reloading, enable **OpenCode Workbench** if prompted and use **Import settings JSON** to restore your display and effect preferences.
+
 ## Use Workbench
 
 | Where | What you can do |
 | --- | --- |
 | Desktop title bar | Click the sliders icon at the top right to open Workbench settings directly. |
 | Desktop composer | Click the context ring for token and cache details. Click the clock next to `tok/s` for speed statistics. |
-| Desktop command palette | Run **Workbench: Open usage panel** for the usage dashboard. |
+| Desktop command palette or composer | Run **Workbench: Open usage panel**, or enter `/workbench` in the composer. |
 | Workbench settings | Choose an animated border region, palette, speed and thickness. Use **Preview** to check it before sending a message. |
-| Terminal UI | Start OpenCode and enter `/usage` to open the usage page. The terminal UI shows statistics in Vietnamese. |
+| Terminal UI | Enter `/workbench` or `/usage` to open the usage page. The terminal UI shows statistics in Vietnamese. |
 
 The Desktop context ring uses green below 50% used, orange from 50% and red from 90%. Speed is orange below 25 tok/s, uses the theme's foreground color from 25 to under 60 tok/s, and is green from 60 tok/s. Speed is an estimate based on recent session telemetry and appears once data is available. The animated border is a Desktop feature and follows the reduced-motion setting.
 

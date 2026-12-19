@@ -241,13 +241,13 @@ function UsagePage(props: { range: Range; onCycle: () => void }) {
         </For>
       </Show>
 
-      <text fg={theme.text.faint}>r: đổi khoảng · /powertools: mở bảng này · Esc: quay lại</text>
+      <text fg={theme.text.faint}>r: đổi khoảng · /workbench: mở bảng này · Esc: quay lại</text>
     </box>
   )
 }
 
 export default Plugin.define({
-  id: "powertools.cli",
+  id: "workbench.cli",
   setup(context) {
     const [range, setRange] = createSignal<Range>("all")
     const cycleRange = () => {
@@ -259,13 +259,13 @@ export default Plugin.define({
       mode: "global",
       commands: [
         {
-          id: "powertools.usage",
+          id: "workbench.usage",
           title: "Workbench: Mở bảng thống kê",
           description: "Token, chi phí, cache và ngữ cảnh",
           group: "Workbench",
           palette: true,
           suggested: true,
-          slash: { name: "powertools", aliases: ["usage"] },
+          slash: { name: "workbench", aliases: ["usage"] },
           run: () => context.ui.router.navigate({ type: "plugin", name: "usage" }),
         },
       ],

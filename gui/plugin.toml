@@ -1,5 +1,5 @@
 #:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
-id = "powertools"
+id = "workbench"
 name = "OpenCode Workbench"
 version = "0.1.0"
 contract = "1.22"
@@ -47,63 +47,63 @@ scope = "global"
 
 [[settings_search]]
 id = "pill"
-page = "powertools"
+page = "workbench"
 title = "Vòng tròn ngữ cảnh trong thanh ô nhập"
 description = "Hiện vòng tròn ngữ cảnh gọn trong thanh dưới ô nhập, không che các bước. Bấm vào để xem chi tiết."
-keywords = "powertools context cost cache ring pill"
+keywords = "workbench context cost cache ring pill"
 
 [[settings_search]]
 id = "footer"
-page = "powertools"
+page = "workbench"
 title = "Thống kê dưới mỗi tin nhắn"
 description = "Hiện token, cache và chi phí của từng lượt trả lời."
-keywords = "powertools tokens cost footer"
+keywords = "workbench tokens cost footer"
 
 [[settings_search]]
 id = "speed"
-page = "powertools"
+page = "workbench"
 title = "Tốc độ & thống kê trong thanh ô nhập"
 description = "Hiện đồng hồ tốc độ (tok/s) cạnh vòng tròn ngữ cảnh; bấm để xem thống kê phiên."
-keywords = "powertools speed tok/s tps telemetry ttft statistics"
+keywords = "workbench speed tok/s tps telemetry ttft statistics"
 
 [[settings_search]]
 id = "beam"
-page = "powertools"
+page = "workbench"
 title = "Viền sáng khi đang xử lý"
 description = "Hiệu ứng viền sáng chuyển động quanh khung làm việc khi trợ lý đang trả lời."
-keywords = "powertools beam border glow effect shader palette"
+keywords = "workbench beam border glow effect shader palette"
 
 [[settings_search]]
 id = "beamTarget"
-page = "powertools"
+page = "workbench"
 title = "Vùng đặt viền sáng"
 description = "Chọn nơi hiện viền sáng: toàn khung làm việc, vùng tin nhắn hoặc thanh bên."
-keywords = "powertools beam target area region sidebar timeline content"
+keywords = "workbench beam target area region sidebar timeline content"
 
 [[settings_search]]
 id = "beamPalette"
-page = "powertools"
+page = "workbench"
 title = "Bảng màu viền sáng"
 description = "Chọn màu cho viền sáng khi đang xử lý."
-keywords = "powertools beam palette color aurora neon"
+keywords = "workbench beam palette color aurora neon"
 
 [[settings_search]]
 id = "beamSpeed"
-page = "powertools"
+page = "workbench"
 title = "Tốc độ viền sáng"
 description = "Điều chỉnh tốc độ chạy của viền sáng."
-keywords = "powertools beam speed"
+keywords = "workbench beam speed"
 
 [[settings_search]]
 id = "beamThickness"
-page = "powertools"
+page = "workbench"
 title = "Độ dày viền sáng"
 description = "Điều chỉnh độ dày và vùng phát sáng của viền."
-keywords = "powertools beam thickness glow"
+keywords = "workbench beam thickness glow"
 
 [[settings_search]]
 id = "beamPreview"
-page = "powertools"
+page = "workbench"
 title = "Xem thử viền sáng"
 description = "Bật viền sáng để xem trước ngay cả khi không xử lý."
-keywords = "powertools beam preview"
+keywords = "workbench beam preview"

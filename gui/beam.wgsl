@@ -1,4 +1,4 @@
-// OpenCode Powertools: animated glowing border around the working frame.
+// OpenCode Workbench: animated glowing border around the working frame.
 // Params (packed by gui/beam.ts): 0..31 = up to 8 RGBA palette colors,
 // 32 = palette count, 33 = speed (0.25..2), 34 = thickness (0.25..2).
 

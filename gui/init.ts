@@ -687,7 +687,7 @@ export default plugin.defineWindow((ctx) => {
     const quota = activeTab === "overview"
       ? Server.Resource<Quota>("/api/experimental/usage/limits" + (props.directory ? "?directory=" + encodeURIComponent(props.directory) : ""), overview.loadedAt, { server: Servers.Current() ?? undefined })
       : undefined
-    return view.Memo("powertools-panel", panelVersion(props.sessionId) + "|" + (quota?.generation ?? 0), () => {
+    return view.Memo("workbench-panel", panelVersion(props.sessionId) + "|" + (quota?.generation ?? 0), () => {
       const tab = activeTab
       return ui.col({ w: "full", h: "full", gap: 10, pad: 14, fill: "bg-base", scrollY: true }, [
         ui.row({ w: "full", align: "center", justify: "between", gap: 8 }, [
@@ -724,7 +724,7 @@ export default plugin.defineWindow((ctx) => {
               size: "small",
               variant: "ghost",
               help: T("actions.openSettings"),
-              onPress: view.Handler(() => Layout.OpenSettings("powertools")),
+              onPress: view.Handler(() => Layout.OpenSettings("workbench")),
             }),
           ]),
         ]),
@@ -828,7 +828,7 @@ export default plugin.defineWindow((ctx) => {
       dataChanged.Version(),
       I18n.Locale().id,
     ].join("|")
-    return view.Memo("powertools-context-pop", version, () => {
+    return view.Memo("workbench-context-pop", version, () => {
       const session = sessionId ? Sessions.Get(sessionId) : null
       if (!session || !sessionId) return popoverCard([ui.text(T("session.noSession"), { size: 12, color: "text-weak" })])
       const u = session.usage ? toUsage(session.usage) : null
@@ -971,7 +971,7 @@ export default plugin.defineWindow((ctx) => {
       speedMoreOpen ? "o1" : "o0",
       I18n.Locale().id,
     ].join("|")
-    return view.Memo("powertools-speed-pop", version, () => {
+    return view.Memo("workbench-speed-pop", version, () => {
       const session = sessionId ? Sessions.Get(sessionId) : null
       if (!session || !sessionId) {
         return popoverCard([ui.text(T("session.noSession"), { size: 12, color: "text-weak" })])
@@ -1075,14 +1075,14 @@ export default plugin.defineWindow((ctx) => {
     })
   }
   ctx.AddSlot({
-    id: "powertools-settings-shortcut",
+    id: "workbench-settings-shortcut",
     at: "titlebar.end",
     render: (view) => ui.iconButton({
       icon: "outline-sliders",
       size: "small",
       variant: "ghost",
       help: T("command.settings"),
-      onPress: view.Handler(() => Layout.OpenSettings("powertools")),
+      onPress: view.Handler(() => Layout.OpenSettings("workbench")),
     }),
   })
   ctx.AddSlot({
@@ -1099,7 +1099,7 @@ export default plugin.defineWindow((ctx) => {
       if (hasCtx) parts.push(T("pill.context", { value: fmtPct(c.ratio) }))
       if (c.u) parts.push(T("pill.cache", { value: fmtPct(cacheHitRate(c.u)) }))
       parts.push(fmtCost(c.session.cost || 0))
-      const anchor = "powertools-context-" + props.sessionId
+      const anchor = "workbench-context-" + props.sessionId
       const showLabel = !props.compact && hasCtx
       const button = ui.box(
         {
@@ -1145,7 +1145,7 @@ export default plugin.defineWindow((ctx) => {
       if (tps == null) return null
       const color = speedTone(tps) ?? "text-strong"
       const speedError = speedErrorFor(props.sessionId)
-      const anchor = "powertools-speed-" + props.sessionId
+      const anchor = "workbench-speed-" + props.sessionId
       const help = [speedError, T("speed.help", { value: fmtSpeed(tps), avg: fmtSpeed(summary.avgTps), peak: fmtSpeed(summary.peakTps) })]
         .filter(Boolean).join(" · ")
       const button = ui.box(
@@ -1202,7 +1202,7 @@ export default plugin.defineWindow((ctx) => {
         changed.Version(),
         I18n.Locale().id,
       ].join("|")
-      return view.Memo("powertools-msg:" + props.messageId, version, () => {
+      return view.Memo("workbench-msg:" + props.messageId, version, () => {
         if (!footerOn.Get()) return null
         const u = toUsage({
           input: props.inputTokens,
@@ -1248,7 +1248,7 @@ export default plugin.defineWindow((ctx) => {
         run: (id, context) => { if (context?.sessionId) void forkBefore(id, context.sessionId) },
       }),
       ctx.AddSettingsPage({
-        id: "powertools",
+        id: "workbench",
         title: T("settings.title"),
         description: T("settings.description"),
         icon: "sliders",
@@ -1278,7 +1278,7 @@ export default plugin.defineWindow((ctx) => {
             reducedMotion() ? "rm1" : "rm0",
             I18n.Locale().id,
           ].join("|")
-          return view.Memo("powertools-settings", version, () =>
+          return view.Memo("workbench-settings", version, () =>
             ui.col({ w: "full", maxW: 720, gap: 16, pb: 24 }, [
               ui.settingsList({ title: T("settings.group") }, [
                 ui.settingsRow(
@@ -1435,7 +1435,7 @@ export default plugin.defineWindow((ctx) => {
         title: T("command.usage"),
         description: T("command.usageDesc"),
         section: "navigation",
-        slash: { name: "powertools" },
+        slash: { name: "workbench" },
         run: () => {
           Layout.OpenPanel("usage")
         },
@@ -1445,7 +1445,7 @@ export default plugin.defineWindow((ctx) => {
         title: T("command.settings"),
         section: "navigation",
         run: () => {
-          Layout.OpenSettings("powertools")
+          Layout.OpenSettings("workbench")
         },
       }),
       ctx.AddPopover<{ sessionId?: string }>({

@@ -218,18 +218,18 @@ function makeHarness() {
 test("TUI setup registers route, slots and command; page and pill render with real Solid reactivity", () => {
   const h = makeHarness()
   const cleanup = plugin.setup(h.ctx)
-  assert.equal(plugin.id, "powertools.cli")
+  assert.equal(plugin.id, "workbench.cli")
   assert.equal(h.routes.length, 1)
   assert.equal(h.routes[0].name, "usage")
   assert.deepEqual(h.slots.map((slot) => slot.append).sort(), ["home.footer.status", "session.composer.top"])
   assert.equal(h.layers.length, 1)
-  const usageCommand = h.layers[0].commands.find((command: any) => command.id === "powertools.usage")
+  const usageCommand = h.layers[0].commands.find((command: any) => command.id === "workbench.usage")
   assert.ok(usageCommand.palette)
   assert.ok(usageCommand.suggested)
-  assert.deepEqual(usageCommand.slash, { name: "powertools", aliases: ["usage"] })
+  assert.deepEqual(usageCommand.slash, { name: "workbench", aliases: ["usage"] })
   usageCommand.run()
   assert.deepEqual(h.nav, [{ type: "plugin", name: "usage" }])
-  assert.equal(h.layers[0].commands.some((command: any) => command.id === "powertools.range"), false)
+  assert.equal(h.layers[0].commands.some((command: any) => command.id === "workbench.range"), false)
 
   // Usage page renders under a real Solid root.
   const page = renderInRoot(() => h.routes[0].render({}))

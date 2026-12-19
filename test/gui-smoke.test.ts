@@ -283,23 +283,26 @@ test("setup registers every contribution and loads paginated overview", async ()
   const ring = contribution(h, "slot", (spec: any) => spec.at === "composer.toolbar")
   const slot = contribution(h, "slot", (spec: any) => spec.at === "session.message.footer")
   const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
-  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "powertools")
+  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
   const commands = h.log.contributions.filter((item: any) => item.kind === "command")
   const themes = h.log.contributions.filter((item: any) => item.kind === "theme")
   assert.ok(ring && slot && panel && page)
   assert.equal(contribution(h, "popover", (spec: any) => spec.id === "context").spec.title, vi["pill.title"])
   assert.deepEqual(commands.map((item: any) => item.spec.id), ["usage", "settings"])
-  assert.equal(contribution(h, "command", (spec: any) => spec.id === "usage").spec.slash.name, "powertools")
+  const usageCommand = contribution(h, "command", (spec: any) => spec.id === "usage")
+  assert.equal(usageCommand.spec.slash.name, "workbench")
+  usageCommand.spec.run()
+  assert.deepEqual(h.state.layout.at(-1), ["panel", "usage"])
   assert.deepEqual(themes.map((item: any) => item.spec.id), ["ocean", "sunset"])
   assert.equal(panel.spec.title, "Thống kê")
-  assert.equal(page.spec.id, "powertools")
+  assert.equal(page.spec.id, "workbench")
 
-  const shortcut = contribution(h, "slot", (spec: any) => spec.id === "powertools-settings-shortcut")
+  const shortcut = contribution(h, "slot", (spec: any) => spec.id === "workbench-settings-shortcut")
   assert.equal(shortcut.spec.at, "titlebar.end")
   const shortcutButton = renderSlot(h, shortcut, {})
   assert.equal(shortcutButton.props.help, vi["command.settings"])
   shortcutButton.props.onPress({})
-  assert.deepEqual(h.state.layout.at(-1), ["settings", "powertools"])
+  assert.deepEqual(h.state.layout.at(-1), ["settings", "workbench"])
 
   h.state.sessions.set("s1", {
     id: "s1",
@@ -316,9 +319,9 @@ test("setup registers every contribution and loads paginated overview", async ()
   const ringProps = { sessionId: "s1", directory: "D:/", compact: false }
   const shown = renderSlot(h, ring, ringProps)
   assert.ok(shown, "context ring shows for a session with usage")
-  assert.notEqual(shown.props.key, "powertools-context-s1", "host memo re-keys the slot root")
+  assert.notEqual(shown.props.key, "workbench-context-s1", "host memo re-keys the slot root")
   const button = find(shown, (node) => node.kind === "box")
-  assert.equal(button.props.key, "powertools-context-s1", "button child keeps the popover anchor key")
+  assert.equal(button.props.key, "workbench-context-s1", "button child keeps the popover anchor key")
   const circle = find(shown, (node) => node.kind === "progressCircle")
   assert.ok(circle, "context usage is drawn as a progress circle")
   assert.equal(circle.props.percentage, 20)
@@ -367,7 +370,7 @@ test("pill and footer toggles take effect, including changes from another window
   await flush()
 
   const ring = contribution(h, "slot", (spec: any) => spec.at === "composer.toolbar")
-  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "powertools")
+  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
   const slot = contribution(h, "slot", (spec: any) => spec.at === "session.message.footer")
   const ringProps = { sessionId: "s1", directory: "D:/", compact: false }
   assert.ok(ring.spec.render(h.view, ringProps))
@@ -502,7 +505,7 @@ test("settings JSON round-trips and invalid input does not overwrite settings", 
   const h = harness([])
   setup(h.ctx)
   await flush()
-  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "powertools")
+  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
   const press = (key: string) => find(page.spec.render(h.view, {}), (node) => node.kind === "button" && node.props.text === vi[key]).props.onPress({})
   h.stores.beamSpeed.Set(135)
   await press("settings.export")
@@ -687,7 +690,7 @@ test("language change re-registers translated titles and keeps locale catalogs i
   h.i18nChanged.Fire({ id: "en" })
   const newPanel = contribution(h, "panel", (spec: any) => spec.id === "usage")
   const newCommand = contribution(h, "command", (spec: any) => spec.id === "usage")
-  const newPage = contribution(h, "settingsPage", (spec: any) => spec.id === "powertools")
+  const newPage = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
   const newPopover = contribution(h, "popover", (spec: any) => spec.id === "context")
   assert.notEqual(newPanel, oldPanel)
   assert.equal(oldPanel.withdrawn, true)
@@ -865,7 +868,7 @@ test("working frame beam follows the routed session and its settings", async () 
   assert.ok(activeShader())
 
   // Settings page exposes every effect control.
-  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "powertools")
+  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
   assert.deepEqual(
     page.spec.entries.map((entry: any) => entry.id),
     ["pill", "footer", "speed", "beam", "beamTarget", "beamPalette", "beamSpeed", "beamThickness", "beamPreview"],
@@ -961,7 +964,7 @@ test("beam degrades quietly when shaders are unavailable", async () => {
     assert.equal(h.log.contributions.filter((item: any) => item.kind === "windowShader").length, 0)
     h.state.sessionsChanged.Fire(h.state.routed)
     assert.deepEqual(h.state.shaderLoads, ["beam.wgsl"], "a failed load is not retried on every event")
-    const page = contribution(h, "settingsPage", (spec: any) => spec.id === "powertools")
+    const page = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
     assert.ok(page.spec.render(h.view, {}))
   }
 })
@@ -975,7 +978,7 @@ test("reduced motion pauses the beam and disables preview", async () => {
   const activeShader = () => h.log.contributions.find((item: any) => item.kind === "windowShader")
   assert.deepEqual(h.state.shaderLoads, [], "no shader work while reduced motion is on")
   assert.equal(activeShader(), undefined)
-  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "powertools")
+  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
   const preview = () => {
     const row = walk(page.spec.render(h.view, {})).find((node) => node.kind === "settingsRow" && node.props.id === "beamPreview")
     return row.children[0]
@@ -1116,7 +1119,7 @@ test("speed gauge follows routed session speed and opens the session popover", a
   const shown = renderSlot(h, gauge, props)
   assert.ok(shown)
   const button = find(shown, (node: any) => node.kind === "box")
-  assert.equal(button.props.key, "powertools-speed-s1", "gauge button keeps the popover anchor key")
+  assert.equal(button.props.key, "workbench-speed-s1", "gauge button keeps the popover anchor key")
   assert.equal(button.props.role, "button")
   assert.equal(button.props.label, vi["speed.title"])
   assert.match(button.props.help, /125\.0 tok\/s/)
@@ -1250,7 +1253,7 @@ test("speed gauge follows routed session speed and opens the session popover", a
 
   // Reset restores the speed switch.
   h.stores.speed.Set(false)
-  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "powertools")
+  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
   const reset = find(page.spec.render(h.view, {}), (node: any) => node.kind === "button" && node.props.text === vi["settings.reset"])
   reset.props.onPress({})
   assert.equal(h.stores.speed.Get(), true)
