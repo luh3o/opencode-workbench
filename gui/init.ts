@@ -959,6 +959,8 @@ export default plugin.defineWindow((ctx) => {
       const limit = info && info.contextLimit ? info.contextLimit : 0
       const used = u ? contextUsed(u) : 0
       const ratio = limit > 0 ? used / limit : 0
+      const raw = overviews.get(sessionServer(session.id))?.sessions.find((x) => x.id === session.id)
+      const cumulative = raw ? toUsage(raw.tokens) : null
       return popoverCard([
         ui.row({ w: "full", justify: "between", align: "center", gap: 8 }, [
           ui.text(T("pill.title"), { size: 12, weight: "semibold", color: "text-strong" }),
@@ -984,7 +986,7 @@ export default plugin.defineWindow((ctx) => {
         u ? statRow(T("tokens.reasoning"), fmtTokens(u.reasoning)) : null,
         u ? statRow(T("tokens.cacheRead"), fmtTokens(u.cacheRead)) : null,
         u ? statRow(T("tokens.cacheWrite"), fmtTokens(u.cacheWrite)) : null,
-        u ? statRow(T("session.cacheHit"), fmtPct(cacheHitRate(u))) : null,
+        u ? statRow(T("session.cacheHit"), cumulative ? fmtPct(cacheHitRate(cumulative)) : "—") : null,
         ui.row({ w: "full", gap: 6, justify: "end" }, [
           ui.button({
             text: T("actions.refresh"),

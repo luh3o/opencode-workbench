@@ -570,7 +570,7 @@ test("panel renders session details, overview, range filter, stale error and emp
     version: 3,
     title: "Session one",
     cost: 2,
-    usage: { input: 100, output: 50, reasoning: 10, cacheRead: 800, cacheWrite: 50 },
+    usage: { input: 10, output: 50, reasoning: 10, cacheRead: 900, cacheWrite: 0 },
     usageProviderId: "magpie",
     usageModelId: "m1",
     providerId: "magpie",
@@ -665,6 +665,8 @@ test("panel renders session details, overview, range filter, stale error and emp
   assert.equal(menu.props.maxH, 520)
   assert.ok(texts(menu).includes(vi["pill.title"]))
   assert.ok(texts(menu).includes("Model One"))
+  assert.ok(texts(menu).includes("84%"), "cache hit uses the cumulative overview tokens")
+  assert.ok(!texts(menu).includes("99%"), "not the last-step usage rate")
   assert.ok(texts(pop.spec.render(h.view, { data: { sessionId: "missing" } })).includes(vi["session.noSession"]))
   assert.equal(pop.spec.width, 300)
 })
