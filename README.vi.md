@@ -17,6 +17,12 @@ OpenCode Workbench là tiện ích do [Luh3o](https://github.com/luh3o) phát tr
 | <img src="docs/images/desktop-context.png" width="360" alt="Chi tiết mức sử dụng ngữ cảnh, token đầu vào, đầu ra và tỷ lệ trúng bộ nhớ đệm"> | <img src="docs/images/desktop-speed.png" width="360" alt="Thống kê tốc độ trung bình, cao nhất, gần nhất và biểu đồ tốc độ cùng tỷ lệ trúng bộ nhớ đệm"> |
 | Bấm **vòng ngữ cảnh** để xem dung lượng đã dùng, số token và bộ nhớ đệm. Chọn **Mở bảng thống kê → Tổng quan** để xem số liệu của nhiều phiên. | Bấm **đồng hồ cạnh `tok/s`** để xem tốc độ trung bình, cao nhất, gần nhất và biểu đồ theo từng lượt. |
 
+### Viền sáng khi xử lý
+
+![Vệt sáng đổi màu chạy qua góc trên của vùng tin nhắn](docs/images/desktop-beam.gif)
+
+*Quay trực tiếp trên Desktop và cắt lấy vùng viền. Mở Cài đặt Workbench → Hiệu ứng → Xem thử để xem hiệu ứng.*
+
 ## Cài đặt trên Windows
 
 Bạn cần Git, PowerShell và OpenCode. Để dùng các tính năng Desktop, hãy dùng bản hỗ trợ API plugin giao diện thử nghiệm 1.22.

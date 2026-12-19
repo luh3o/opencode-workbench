@@ -17,6 +17,12 @@ OpenCode Workbench adds context usage, model speed and session statistics to Ope
 | <img src="docs/images/desktop-context.png" width="360" alt="Context popover with window usage, input and output tokens, and cache hit rate"> | <img src="docs/images/desktop-speed.png" width="360" alt="Model speed popover with average, peak, latest throughput and cache charts"> |
 | Click the **context ring** to see context usage, token counts and cache hits. Select **Open usage panel → Overview** for totals across sessions. | Click the **clock next to `tok/s`** to see average, peak and latest speed, plus throughput and cache history. |
 
+### Animated border
+
+![The animated border sweeping around the top corner of the conversation pane](docs/images/desktop-beam.gif)
+
+*Live Desktop capture, cropped to the border. Open Workbench settings → Effects → Preview to try it.*
+
 ## Install on Windows
 
 You’ll need Git, PowerShell and OpenCode. For Desktop features, use a build with support for the experimental GUI plugin contract 1.22.
