@@ -4,11 +4,15 @@
 
 OpenCode Workbench là tiện ích do [Luh3o](https://github.com/luh3o) phát triển cho OpenCode Desktop và giao diện dòng lệnh. Tiện ích hiển thị mức sử dụng ngữ cảnh, số token, tỷ lệ trúng bộ nhớ đệm, chi phí và tốc độ model ngay trong phiên làm việc.
 
-Dự án lấy cảm hứng từ [AGY Powertools](https://github.com/WhiteBr1ck/agy-powertools), tiện ích gốc do WhiteBr1ck phát triển cho Antigravity. OpenCode Workbench được viết cho API plugin của OpenCode.
+![Minh họa Desktop với nút cài đặt, viền sáng vùng tin nhắn, vòng ngữ cảnh và tốc độ model](docs/images/workbench-desktop.svg)
+
+*Hình minh họa Desktop dùng dữ liệu mẫu. Viền sáng chạy khi phiên đang xử lý.*
+
+[Cài đặt trên Windows](#cài-đặt-trên-windows) · [Cách dùng](#cách-dùng) · [Ghi nhận](#ghi-nhận)
 
 ## Cài đặt trên Windows
 
-Dùng bản OpenCode v2 mới. Các tính năng Desktop cần hỗ trợ giao diện plugin thử nghiệm 1.22. Bạn cần có quyền truy cập kho GitHub để tải mã nguồn.
+Bạn cần Git, PowerShell và OpenCode. Để dùng các tính năng Desktop, hãy dùng bản hỗ trợ API plugin giao diện thử nghiệm 1.22.
 
 Chạy trong PowerShell:
 
@@ -38,9 +42,19 @@ Nếu đã liên kết dự án dưới tên `opencode-powertools`, dùng tiếp
 
 Vòng ngữ cảnh trên Desktop có màu xanh lá khi dùng dưới 50%, cam từ 50% và đỏ từ 90%. Tốc độ có màu cam dưới 25 tok/s, theo màu chữ giao diện từ 25 đến dưới 60 tok/s và xanh lá từ 60 tok/s. Tốc độ là ước tính từ dữ liệu các tin nhắn gần đây và chỉ hiện khi có dữ liệu. Viền sáng chỉ có trên Desktop và tuân theo cài đặt giảm chuyển động.
 
+## Xử lý sự cố
+
+- **Không thấy tiện ích:** Kiểm tra liên kết trỏ vào thư mục đã tải, có `package.json` và `gui/plugin.toml`, rồi mở lại OpenCode.
+- **Không thấy viền sáng:** Bật hiệu ứng và cấp quyền `shaders`. Khi bật chế độ giảm chuyển động, hiệu ứng sẽ tạm dừng.
+- **Gỡ tiện ích:** Tắt tiện ích trong OpenCode. Để bỏ đăng ký, dùng File Explorer xóa liên kết `opencode-workbench` trong `.config\opencode\plugins`. Thư mục mã nguồn đã tải nằm riêng.
+
 ## Phát triển
 
 Dùng Node.js 26 và npm. Trong thư mục mã nguồn, chạy `npm ci`, `npm test` và `npm run typecheck`.
+
+## Ghi nhận
+
+Dự án lấy cảm hứng từ [AGY Powertools](https://github.com/WhiteBr1ck/agy-powertools), tiện ích gốc do WhiteBr1ck phát triển cho Antigravity. OpenCode Workbench được viết cho API plugin của OpenCode.
 
 ## Giấy phép
 

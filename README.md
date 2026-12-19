@@ -2,13 +2,17 @@
 
 [Tiếng Việt](README.vi.md)
 
-OpenCode Workbench is a plugin by [Luh3o](https://github.com/luh3o) for OpenCode Desktop and the terminal UI. It brings context usage, token counts, cache hits, cost and model speed into the session interface.
+OpenCode Workbench adds context usage, model speed and session statistics to OpenCode Desktop and the terminal UI. Created by [Luh3o](https://github.com/luh3o).
 
-Inspired by [AGY Powertools](https://github.com/WhiteBr1ck/agy-powertools), the original project by WhiteBr1ck for Antigravity. OpenCode Workbench is built for OpenCode's plugin APIs.
+![Desktop illustration showing the settings shortcut, animated conversation border, context usage and model speed](docs/images/workbench-desktop.svg)
+
+*Desktop illustration with sample data. The border animates while a session is working.*
+
+[Install on Windows](#install-on-windows) · [Use Workbench](#use-workbench) · [Credits](#credits)
 
 ## Install on Windows
 
-Use a recent OpenCode v2 build. Desktop features require the experimental GUI plugin contract 1.22. The clone requires access to the GitHub repository.
+You’ll need Git, PowerShell and OpenCode. For Desktop features, use a build with support for the experimental GUI plugin contract 1.22.
 
 Run in PowerShell:
 
@@ -38,9 +42,19 @@ If you already linked the project as `opencode-powertools`, keep that link and s
 
 The Desktop context ring uses green below 50% used, orange from 50% and red from 90%. Speed is orange below 25 tok/s, uses the theme's foreground color from 25 to under 60 tok/s, and is green from 60 tok/s. Speed is an estimate based on recent session telemetry and appears once data is available. The animated border is a Desktop feature and follows the reduced-motion setting.
 
+## Troubleshooting
+
+- **Plugin missing:** Confirm the junction points to the cloned folder and that the folder contains `package.json` and `gui/plugin.toml`, then restart OpenCode.
+- **Border missing:** Enable the animated border and grant the `shaders` permission. If reduced motion is enabled, the border is paused.
+- **Uninstall:** Disable the plugin in OpenCode. To remove its registration, delete just the `opencode-workbench` junction under `.config\opencode\plugins` in File Explorer. The cloned source folder is separate.
+
 ## Develop
 
 With Node.js 26 and npm, run `npm ci`, `npm test` and `npm run typecheck` in the source folder.
+
+## Credits
+
+Inspired by [AGY Powertools](https://github.com/WhiteBr1ck/agy-powertools), the original project by WhiteBr1ck for Antigravity. OpenCode Workbench is built for OpenCode’s plugin APIs.
 
 ## License
 
