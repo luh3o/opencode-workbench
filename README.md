@@ -1,10 +1,24 @@
-# OpenCode Workbench
+<p align="center">
+  <img src="docs/images/workbench-mark.svg" width="100" height="100" alt="OpenCode Workbench">
+</p>
 
-[Tiếng Việt](README.vi.md)
+<h1 align="center">OpenCode Workbench</h1>
 
-OpenCode Workbench adds context usage, model speed and session statistics to OpenCode Desktop and the terminal UI. Created by [Luh3o](https://github.com/luh3o).
+<p align="center"><strong>See context usage, model speed, and cost right inside OpenCode.</strong></p>
 
-[Install on Windows](#install-on-windows) · [Use Workbench](#use-workbench) · [Screenshots](#screenshots) · [Credits](#credits)
+<p align="center">Open details for the current session or review usage across sessions. On Desktop, an animated border shows when OpenCode is working.</p>
+
+<p align="center">
+  <a href="#install-on-windows"><img src="https://img.shields.io/badge/OpenCode-Desktop%20%2B%20TUI-3b5b82" alt="OpenCode Desktop and TUI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2e705e" alt="MIT License"></a>
+</p>
+
+<p align="center">
+  <a href="#install-on-windows">Install</a> ·
+  <a href="#use-workbench">Usage</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="README.vi.md">Tiếng Việt</a>
+</p>
 
 ![Workbench Overview showing token and cache totals, the date filter and a 14-day cost chart](docs/images/desktop-overview.png)
 
@@ -82,6 +96,8 @@ All three effect areas, recorded on OpenCode Desktop with conversation text and 
 With Node.js 26 and npm, run `npm ci`, `npm test` and `npm run typecheck` in the source folder.
 
 ## Credits
+
+OpenCode Workbench is developed by [Luh3o](https://github.com/luh3o).
 
 Inspired by [AGY Powertools](https://github.com/WhiteBr1ck/agy-powertools), the original project by WhiteBr1ck for Antigravity. OpenCode Workbench is built for OpenCode’s plugin APIs.
 

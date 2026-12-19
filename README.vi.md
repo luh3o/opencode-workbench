@@ -1,10 +1,24 @@
-# OpenCode Workbench
+<p align="center">
+  <img src="docs/images/workbench-mark.svg" width="100" height="100" alt="OpenCode Workbench">
+</p>
 
-[English](README.md)
+<h1 align="center">OpenCode Workbench</h1>
 
-OpenCode Workbench là tiện ích do [Luh3o](https://github.com/luh3o) phát triển cho OpenCode Desktop và giao diện dòng lệnh. Tiện ích hiển thị mức sử dụng ngữ cảnh, số token, tỷ lệ trúng bộ nhớ đệm, chi phí và tốc độ model ngay trong phiên làm việc.
+<p align="center"><strong>Theo dõi ngữ cảnh, tốc độ model và chi phí ngay trong OpenCode.</strong></p>
 
-[Cài đặt trên Windows](#cài-đặt-trên-windows) · [Cách dùng](#cách-dùng) · [Ảnh giao diện](#ảnh-giao-diện) · [Ghi nhận](#ghi-nhận)
+<p align="center">Bấm để xem chi tiết phiên hoặc mở bảng tổng hợp nhiều phiên. Trên Desktop, viền sáng báo khi OpenCode đang xử lý.</p>
+
+<p align="center">
+  <a href="#cài-đặt-trên-windows"><img src="https://img.shields.io/badge/OpenCode-Desktop%20%2B%20TUI-3b5b82" alt="OpenCode Desktop and TUI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2e705e" alt="MIT License"></a>
+</p>
+
+<p align="center">
+  <a href="#cài-đặt-trên-windows">Cài đặt</a> ·
+  <a href="#cách-dùng">Cách dùng</a> ·
+  <a href="#ảnh-giao-diện">Ảnh giao diện</a> ·
+  <a href="README.md">English</a>
+</p>
 
 ![Bảng tổng hợp Workbench với tổng token, tỷ lệ trúng bộ nhớ đệm, bộ lọc ngày và biểu đồ chi phí 14 ngày](docs/images/desktop-overview.png)
 
@@ -82,6 +96,8 @@ Ba chế độ được quay trực tiếp trên OpenCode Desktop. Nội dung ch
 Dùng Node.js 26 và npm. Trong thư mục mã nguồn, chạy `npm ci`, `npm test` và `npm run typecheck`.
 
 ## Ghi nhận
+
+OpenCode Workbench do [Luh3o](https://github.com/luh3o) phát triển.
 
 Dự án lấy cảm hứng từ [AGY Powertools](https://github.com/WhiteBr1ck/agy-powertools), tiện ích gốc do WhiteBr1ck phát triển cho Antigravity. OpenCode Workbench được viết cho API plugin của OpenCode.
 
