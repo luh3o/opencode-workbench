@@ -4,11 +4,18 @@
 
 OpenCode Workbench adds context usage, model speed and session statistics to OpenCode Desktop and the terminal UI. Created by [Luh3o](https://github.com/luh3o).
 
-![Desktop illustration showing the settings shortcut, animated conversation border, context usage and model speed](docs/images/workbench-desktop.svg)
+[Install on Windows](#install-on-windows) · [Screenshots](#screenshots) · [Use Workbench](#use-workbench) · [Credits](#credits)
 
-*Desktop illustration with sample data. The border animates while a session is working.*
+![Workbench Overview showing token and cache totals, the date filter and a 14-day cost chart](docs/images/desktop-overview.png)
 
-[Install on Windows](#install-on-windows) · [Use Workbench](#use-workbench) · [Credits](#credits)
+*Overview in OpenCode Desktop. Cost figures are hidden in the screenshots.*
+
+## Screenshots
+
+| Context usage | Model speed |
+| --- | --- |
+| <img src="docs/images/desktop-context.png" width="360" alt="Context popover with window usage, input and output tokens, and cache hit rate"> | <img src="docs/images/desktop-speed.png" width="360" alt="Model speed popover with average, peak, latest throughput and cache charts"> |
+| Click the **context ring** to see context usage, token counts and cache hits. Select **Open usage panel → Overview** for totals across sessions. | Click the **clock next to `tok/s`** to see average, peak and latest speed, plus throughput and cache history. |
 
 ## Install on Windows
 

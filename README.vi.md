@@ -4,11 +4,18 @@
 
 OpenCode Workbench là tiện ích do [Luh3o](https://github.com/luh3o) phát triển cho OpenCode Desktop và giao diện dòng lệnh. Tiện ích hiển thị mức sử dụng ngữ cảnh, số token, tỷ lệ trúng bộ nhớ đệm, chi phí và tốc độ model ngay trong phiên làm việc.
 
-![Minh họa Desktop với nút cài đặt, viền sáng vùng tin nhắn, vòng ngữ cảnh và tốc độ model](docs/images/workbench-desktop.svg)
+[Cài đặt trên Windows](#cài-đặt-trên-windows) · [Ảnh giao diện](#ảnh-giao-diện) · [Cách dùng](#cách-dùng) · [Ghi nhận](#ghi-nhận)
 
-*Hình minh họa Desktop dùng dữ liệu mẫu. Viền sáng chạy khi phiên đang xử lý.*
+![Bảng tổng hợp Workbench với tổng token, tỷ lệ trúng bộ nhớ đệm, bộ lọc ngày và biểu đồ chi phí 14 ngày](docs/images/desktop-overview.png)
 
-[Cài đặt trên Windows](#cài-đặt-trên-windows) · [Cách dùng](#cách-dùng) · [Ghi nhận](#ghi-nhận)
+*Bảng tổng hợp trên OpenCode Desktop. Số tiền cụ thể đã được che trong các ảnh.*
+
+## Ảnh giao diện
+
+| Ngữ cảnh | Tốc độ model |
+| --- | --- |
+| <img src="docs/images/desktop-context.png" width="360" alt="Chi tiết mức sử dụng ngữ cảnh, token đầu vào, đầu ra và tỷ lệ trúng bộ nhớ đệm"> | <img src="docs/images/desktop-speed.png" width="360" alt="Thống kê tốc độ trung bình, cao nhất, gần nhất và biểu đồ tốc độ cùng tỷ lệ trúng bộ nhớ đệm"> |
+| Bấm **vòng ngữ cảnh** để xem dung lượng đã dùng, số token và bộ nhớ đệm. Chọn **Mở bảng thống kê → Tổng quan** để xem số liệu của nhiều phiên. | Bấm **đồng hồ cạnh `tok/s`** để xem tốc độ trung bình, cao nhất, gần nhất và biểu đồ theo từng lượt. |
 
 ## Cài đặt trên Windows
 
