@@ -1,0 +1,1279 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { registerHooks } from "node:module"
+
+const PLUGIN_STUB = "export default { defineWindow(fn) { return fn } }"
+const UI_STUB = `
+const make = (kind) => (a, b) => {
+  if (typeof a === "string") return { kind, text: a, props: b || {} }
+  const children = Array.isArray(b) ? b : b === undefined || b === null ? [] : [b]
+  return { kind, props: a || {}, children }
+}
+export default new Proxy({}, { get: (_, key) => make(String(key)) })
+`
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "@opencode/plugin") return { url: "data:text/javascript," + encodeURIComponent(PLUGIN_STUB), shortCircuit: true }
+    if (specifier === "@opencode/ui") return { url: "data:text/javascript," + encodeURIComponent(UI_STUB), shortCircuit: true }
+    return nextResolve(specifier, context)
+  },
+})
+
+const delayed: Array<() => void> = []
+;(globalThis as any).task = {
+  delay(_seconds: number, cb: () => void) {
+    delayed.push(cb)
+    return { cancel() {} }
+  },
+}
+
+const vi = JSON.parse(readFileSync(new URL("../gui/locales/vi.json", import.meta.url), "utf8"))
+const en = JSON.parse(readFileSync(new URL("../gui/locales/en.json", import.meta.url), "utf8"))
+const setup = (await import("../gui/init.ts")).default as (ctx: any) => void
+
+const flush = () => new Promise((resolve) => setImmediate(resolve))
+const DAY = 86400000
+const NOW = Date.UTC(2026, 11, 19, 12, 0, 0)
+const OFFSET = 7 * 3600
+
+function makeSignal() {
+  let version = 0
+  const listeners = new Set<(...args: any[]) => void>()
+  return {
+    Connect(cb: (...args: any[]) => void) {
+      listeners.add(cb)
+      return { Connected: true, Disconnect: () => listeners.delete(cb) }
+    },
+    Once: () => ({ Connected: true, Disconnect() {} }),
+    Wait: () => Promise.resolve(),
+    Fire(...args: any[]) {
+      version++
+      for (const cb of [...listeners]) cb(...args)
+    },
+    Version: () => version,
+  }
+}
+
+function makeStore(initial: any) {
+  let value = initial
+  const changed = makeSignal()
+  return {
+    Get: () => value,
+    Set(next: any) {
+      if (next === value) return
+      value = next
+      changed.Fire(next)
+    },
+    Version: () => changed.Version(),
+    Changed: changed,
+  }
+}
+
+function makeI18n(state: any, changed: any) {
+  const T = (key: string, args?: Record<string, any>) => {
+    const catalog = state.locale === "en" ? en : vi
+    let template = catalog[key]
+    if (args && typeof args.count === "number") {
+      const plural = key + "." + (state.locale === "en" && args.count === 1 ? "one" : "other")
+      if (catalog[plural] !== undefined) template = catalog[plural]
+    }
+    if (template === undefined) return key
+    return template.replace(/\{\{(\w+)\}\}/g, (_: string, name: string) => (args && name in args ? String(args[name]) : ""))
+  }
+  return {
+    T,
+    Has: (key: string) => key in vi || key in en,
+    Locale: () => ({ id: state.locale }),
+    Direction: () => "ltr",
+    Plural: (count: number) => (count === 1 ? "one" : "other"),
+    Number: (value: number) => String(value),
+    Changed: changed,
+  }
+}
+
+function makeSession(overrides: any) {
+  return {
+    id: "s1",
+    title: "Session one",
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    model: { providerID: "magpie", id: "m1" },
+    parentID: undefined,
+    time: { created: NOW - DAY, updated: NOW - DAY },
+    ...overrides,
+  }
+}
+
+function harness(overview: any[]) {
+  const state: any = {
+    now: NOW,
+    offset: OFFSET,
+    live: true,
+    server: "local",
+    serversChanged: makeSignal(),
+    locale: "vi",
+    overview,
+    sessions: new Map<string, any>(),
+    models: new Map<string, any>(),
+    requests: [] as string[],
+    layout: [] as any[],
+    tabs: [] as any[],
+    respond: null as null | ((path: string) => any),
+    routed: null as any,
+    reducedMotion: false,
+    shaderLoads: [] as string[],
+    shaderResult: undefined as string | null | undefined,
+    shaderThrows: false,
+    sessionsChanged: makeSignal(),
+    routedChanged: makeSignal(),
+    reducedMotionChanged: makeSignal(),
+    popovers: [] as any[],
+    messages: [] as any[],
+    turns: [] as any[],
+  }
+  const eventSignals = new Map<string, any>()
+  const i18nChanged = makeSignal()
+  const stores: Record<string, any> = { pill: makeStore(true), footer: makeStore(true), speed: makeStore(true) }
+  const log = { contributions: [] as any[], all: [] as any[], own: {} as any }
+  const Services: any = {}
+
+  const ctx: any = {
+    services: Services,
+    stores,
+    state,
+    log,
+    eventSignals,
+    i18nChanged,
+    CreateSignal: makeSignal,
+    AddPopover: (spec: any) => add("popover", spec),
+    AddSlot: (spec: any) => add("slot", spec),
+    AddPanel: (spec: any) => add("panel", spec),
+    AddSettingsPage: (spec: any) => add("settingsPage", spec),
+    AddCommand: (spec: any) => add("command", spec),
+    AddMenuItem: (spec: any) => add("menuItem", spec),
+    AddTheme: (spec: any) => add("theme", spec),
+  }
+
+  function add(kind: string, spec: any) {
+    const record: any = {
+      kind,
+      spec,
+      withdrawn: false,
+      refreshed: 0,
+      Withdraw() {
+        record.withdrawn = true
+        log.contributions = log.contributions.filter((item: any) => item !== record)
+      },
+      Refresh() {
+        record.refreshed++
+      },
+    }
+    log.contributions.push(record)
+    log.all.push(record)
+    return record
+  }
+
+  Services.Server = {
+    IsLive: () => state.live,
+    Resource: () => state.quota ?? { status: "ready", generation: 1, json: { data: null } },
+    RequestAsync: async (method: string, path: string, body: any, options: any) => {
+      state.requests.push(path)
+      if (state.respond) return state.respond(path, method, body, options)
+      if (path.includes("/message")) return { ok: true, status: 200, json: { data: state.messages, cursor: {} }, error: "" }
+      const url = new URL("http://x" + path)
+      const start = Number(url.searchParams.get("cursor") || 0)
+      const limit = Number(url.searchParams.get("limit") || 100)
+      const data = state.overview.slice(start, start + limit)
+      const next = start + limit < state.overview.length ? String(start + limit) : undefined
+      return { ok: true, status: 200, json: { data, cursor: next ? { next } : {} }, error: "" }
+    },
+    OnEvent: (type: string) => {
+      if (!eventSignals.has(type)) eventSignals.set(type, makeSignal())
+      return eventSignals.get(type)
+    },
+    Connected: makeSignal(),
+  }
+  Services.Servers = { Current: () => state.server, Changed: state.serversChanged }
+  Services.Sessions = {
+    Get: (id: string) => state.sessions.get(id) || null,
+    List: () => [...state.sessions.values()],
+    Routed: () => state.routed || null,
+    Changed: state.sessionsChanged,
+    RoutedChanged: state.routedChanged,
+  }
+  Services.Models = { Get: (providerId: string, modelId: string) => state.models.get(providerId + "/" + modelId), Changed: makeSignal() }
+  Services.Layout = {
+    OpenPanel: (...args: any[]) => state.layout.push(["panel", ...args]),
+    OpenSettings: (id: string) => state.layout.push(["settings", id]),
+  }
+  Services.Tabs = { Open: (spec: any) => state.tabs.push(spec) }
+  Services.System = { Now: () => state.now, UtcOffset: () => state.offset, CopyText: (text: string) => { state.clipboard = text } }
+  Services.Dialog = { PromptAsync: async () => state.prompt, ConfirmAsync: async () => state.confirm === true }
+  Services.Toast = { Success: () => {}, Error: (title: string) => { state.toastError = title } }
+  Services.I18n = makeI18n(state, i18nChanged)
+  Services.Store = { Value: (name: string, fallback: any) => stores[name] || (stores[name] = makeStore(fallback)) }
+  Services.Shaders = {
+    Load: (path: string) => {
+      state.shaderLoads.push(path)
+      if (state.shaderThrows) throw new Error("shader capability denied")
+      return state.shaderResult === undefined ? "shader-1" : state.shaderResult
+    },
+    SetWindowShader: (target: string, spec: any) => add("windowShader", { target, ...spec }),
+  }
+  Services.App = {
+    ReducedMotion: () => state.reducedMotion,
+    ReducedMotionChanged: state.reducedMotionChanged,
+  }
+  Services.Timeline = { Turns: (_id?: string) => state.turns }
+  Services.Popover = {
+    Open: (spec: any) => state.popovers.push(spec),
+    Toggle: (spec: any) => state.popovers.push(spec),
+    Close: () => {},
+    IsOpen: () => false,
+  }
+
+  const view = {
+    Memo: (key: string, _version: any, build: () => any) => {
+      const node = build()
+      if (!node || typeof node !== "object" || Array.isArray(node)) return node
+      // The real view.Memo rewrites the root element's key, which breaks anchorKey lookups if used on a slot root.
+      return { ...node, props: { ...node.props, key: "memo:" + key } }
+    },
+    Handler: (cb: any) => cb,
+  }
+  return { ctx, state, log, view, stores, eventSignals, i18nChanged }
+}
+
+function walk(node: any, out: any[] = []): any[] {
+  if (!node) return out
+  if (Array.isArray(node)) {
+    for (const item of node) walk(item, out)
+    return out
+  }
+  if (typeof node === "object") {
+    out.push(node)
+    if (node.children) walk(node.children, out)
+  }
+  return out
+}
+const find = (tree: any, pred: (node: any) => boolean) => walk(tree).find(pred)
+const texts = (tree: any) => walk(tree).filter((node) => node.kind === "text").map((node) => node.text)
+const contribution = (h: any, kind: string, match?: (spec: any) => boolean) =>
+  h.log.contributions.find((item: any) => item.kind === kind && (!match || match(item.spec)))
+// Host slot surfaces are wrapped in memo_with_hash, which re-keys the rendered root element.
+const renderSlot = (h: any, item: any, props: any) => {
+  const node = item.spec.render(h.view, props)
+  if (!node || typeof node !== "object" || Array.isArray(node)) return node
+  return { ...node, props: { ...node.props, key: "slot:" + item.spec.at + ":" + item.spec.id } }
+}
+
+test("setup registers every contribution and loads paginated overview", async () => {
+  const overview: any[] = []
+  for (let i = 0; i < 120; i++) overview.push(makeSession({ id: "r" + i, cost: 1, time: { created: NOW - DAY, updated: NOW - DAY } }))
+  const h = harness(overview)
+  setup(h.ctx)
+  await flush()
+
+  assert.equal(h.state.requests.length, 2)
+  assert.match(h.state.requests[0], /^\/api\/session\?limit=100&order=desc$/)
+  assert.match(h.state.requests[1], /cursor=100/)
+
+  const ring = contribution(h, "slot", (spec: any) => spec.at === "composer.toolbar")
+  const slot = contribution(h, "slot", (spec: any) => spec.at === "session.message.footer")
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "powertools")
+  const commands = h.log.contributions.filter((item: any) => item.kind === "command")
+  const themes = h.log.contributions.filter((item: any) => item.kind === "theme")
+  assert.ok(ring && slot && panel && page)
+  assert.equal(contribution(h, "popover", (spec: any) => spec.id === "context").spec.title, vi["pill.title"])
+  assert.deepEqual(commands.map((item: any) => item.spec.id), ["usage", "settings"])
+  assert.equal(contribution(h, "command", (spec: any) => spec.id === "usage").spec.slash.name, "powertools")
+  assert.deepEqual(themes.map((item: any) => item.spec.id), ["ocean", "sunset"])
+  assert.equal(panel.spec.title, "Thống kê")
+  assert.equal(page.spec.id, "powertools")
+
+  const shortcut = contribution(h, "slot", (spec: any) => spec.id === "powertools-settings-shortcut")
+  assert.equal(shortcut.spec.at, "titlebar.end")
+  const shortcutButton = renderSlot(h, shortcut, {})
+  assert.equal(shortcutButton.props.help, vi["command.settings"])
+  shortcutButton.props.onPress({})
+  assert.deepEqual(h.state.layout.at(-1), ["settings", "powertools"])
+
+  h.state.sessions.set("s1", {
+    id: "s1",
+    version: 1,
+    title: "Session one",
+    cost: 1.5,
+    usage: { input: 100, output: 50, reasoning: 0, cacheRead: 50, cacheWrite: 0 },
+    usageProviderId: "p",
+    usageModelId: "m",
+    providerId: "p",
+    modelId: "m",
+  })
+  h.state.models.set("p/m", { modelName: "Model X", providerName: "Prov", contextLimit: 1000, outputLimit: 500 })
+  const ringProps = { sessionId: "s1", directory: "D:/", compact: false }
+  const shown = renderSlot(h, ring, ringProps)
+  assert.ok(shown, "context ring shows for a session with usage")
+  assert.notEqual(shown.props.key, "powertools-context-s1", "host memo re-keys the slot root")
+  const button = find(shown, (node) => node.kind === "box")
+  assert.equal(button.props.key, "powertools-context-s1", "button child keeps the popover anchor key")
+  const circle = find(shown, (node) => node.kind === "progressCircle")
+  assert.ok(circle, "context usage is drawn as a progress circle")
+  assert.equal(circle.props.percentage, 20)
+  assert.equal(button.props.role, "button")
+  assert.equal(button.props.label, vi["pill.title"])
+  assert.match(button.props.help, /20%/)
+  assert.match(button.props.help, /\$1\.50/)
+  button.props.onPress({})
+  assert.equal(h.state.popovers.length, 1)
+  assert.equal(h.state.popovers[0].id, "context")
+  assert.equal(h.state.popovers[0].anchorKey, button.props.key)
+  assert.equal(h.state.popovers[0].side, "top")
+  assert.equal(h.state.popovers[0].data.sessionId, "s1")
+  assert.equal(ring.spec.render(h.view, { sessionId: "missing", directory: "D:/", compact: false }), null)
+
+  h.state.sessions.set("empty", { id: "empty", version: 1, cost: 0 })
+  assert.equal(ring.spec.render(h.view, { sessionId: "empty", directory: "D:/", compact: false }), null)
+  assert.equal(ring.spec.render(h.view, { directory: "D:/", compact: false }), null, "draft route has no session")
+
+  // Sessions with cost only fall back to the icon instead of an empty ring.
+  h.state.sessions.set("costonly", { id: "costonly", version: 1, cost: 0.5 })
+  const costOnly = ring.spec.render(h.view, { sessionId: "costonly", directory: "D:/", compact: false })
+  assert.ok(find(costOnly, (node) => node.kind === "icon"))
+  assert.equal(find(costOnly, (node) => node.kind === "progressCircle"), undefined)
+  assert.match(find(costOnly, (node) => node.kind === "box").props.help, /\$0\.50/)
+
+  // High usage recolors the ring for warning and danger.
+  h.state.sessions.set("high", { id: "high", version: 1, cost: 0, usage: { input: 800, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }, usageProviderId: "p", usageModelId: "m" })
+  assert.equal(find(ring.spec.render(h.view, { sessionId: "high", directory: "D:/", compact: false }), (node) => node.kind === "progressCircle").props.progress, "status-warning")
+  h.state.sessions.set("full", { id: "full", version: 1, cost: 0, usage: { input: 950, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }, usageProviderId: "p", usageModelId: "m" })
+  assert.equal(find(ring.spec.render(h.view, { sessionId: "full", directory: "D:/", compact: false }), (node) => node.kind === "progressCircle").props.progress, "status-danger")
+})
+
+test("pill and footer toggles take effect, including changes from another window", async () => {
+  const h = harness([makeSession({ id: "s1", cost: 2, tokens: { input: 10, output: 5, reasoning: 0, cache: { read: 20, write: 5 } } })])
+  h.state.sessions.set("s1", {
+    id: "s1",
+    version: 1,
+    cost: 2,
+    usage: { input: 10, output: 5, reasoning: 0, cacheRead: 20, cacheWrite: 5 },
+    usageProviderId: "magpie",
+    usageModelId: "m1",
+  })
+  h.state.models.set("magpie/m1", { modelName: "M1", providerName: "P", contextLimit: 1000 })
+  setup(h.ctx)
+  await flush()
+
+  const ring = contribution(h, "slot", (spec: any) => spec.at === "composer.toolbar")
+  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "powertools")
+  const slot = contribution(h, "slot", (spec: any) => spec.at === "session.message.footer")
+  const ringProps = { sessionId: "s1", directory: "D:/", compact: false }
+  assert.ok(ring.spec.render(h.view, ringProps))
+
+  const settingsTree = page.spec.render(h.view, {})
+  const switches = walk(settingsTree).filter((node) => node.kind === "switch")
+  assert.equal(switches.length, 5)
+  assert.equal(switches[0].props.checked, true)
+
+  switches[0].props.onChange({ checked: false })
+  assert.equal(ring.spec.render(h.view, ringProps), null)
+  assert.equal(h.stores.pill.Get(), false)
+  assert.equal(page.spec.render(h.view, {}).children.length > 0, true)
+  assert.equal(walk(page.spec.render(h.view, {})).filter((node) => node.kind === "switch")[0].props.checked, false)
+
+  const footerProps = {
+    messageId: "m1",
+    inputTokens: 100,
+    outputTokens: 50,
+    reasoningTokens: 0,
+    cacheReadTokens: 20,
+    cacheWriteTokens: 5,
+    cost: 0.5,
+    steps: 2,
+    completed: true,
+  }
+  const footer = slot.spec.render(h.view, footerProps)
+  assert.ok(footer, "footer renders by default")
+  assert.match(texts(footer).join(" "), /2 bước/)
+  switches[1].props.onChange({ checked: false })
+  assert.equal(slot.spec.render(h.view, footerProps), null)
+
+  // Another window flips the saved value: the local ring must hide too.
+  h.stores.pill.Set(true)
+  assert.ok(ring.spec.render(h.view, ringProps), "ring comes back when re-enabled")
+  h.stores.pill.Set(false)
+  assert.equal(ring.spec.render(h.view, ringProps), null)
+  h.stores.pill.Set(true)
+
+  // Reset button restores both switches.
+  const reset = find(page.spec.render(h.view, {}), (node) => node.kind === "button" && node.props.text === vi["settings.reset"])
+  reset.props.onPress({})
+  const afterReset = walk(page.spec.render(h.view, {})).filter((node) => node.kind === "switch")
+  assert.deepEqual(afterReset.map((node) => node.props.checked), [true, true, true, true, false])
+  assert.ok(slot.spec.render(h.view, footerProps))
+})
+
+test("activity tab prioritizes waiting sessions and opens the selected session", async () => {
+  const h = harness([])
+  for (const [id, status] of [
+    ["running", "busy"],
+    ["idle", "idle"],
+    ["approval", "waiting-permission"],
+    ["question", "waiting-question"],
+  ]) {
+    h.state.sessions.set(id, { id, title: id, status, serverId: "local" })
+  }
+  setup(h.ctx)
+  await flush()
+
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "running", directory: "D:/" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "activity" })
+  const tree = render()
+  assert.deepEqual(texts(tree), [
+    vi["tab.activity"],
+    "approval", vi["activity.permission"],
+    "question", vi["activity.question"],
+    "running", vi["activity.running"],
+    vi["activity.failures"], vi["activity.failuresScope"], vi["activity.failuresEmpty"],
+  ])
+  find(tree, (node) => node.props?.label === "approval").props.onPress({})
+  assert.deepEqual(h.state.tabs, [{ sessionId: "approval", server: "local", focus: true }])
+
+  for (const session of h.state.sessions.values()) {
+    session.status = "idle"
+    h.state.sessionsChanged.Fire(session)
+  }
+  assert.ok(texts(render()).includes(vi["activity.empty"]))
+  delayed.shift()!()
+})
+
+test("activity shows the latest 20 execution failures and opens the affected session on its server", async () => {
+  const h = harness([])
+  setup(h.ctx)
+  await flush()
+
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "current", directory: "D:/" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "activity" })
+  const failed = h.eventSignals.get("session.execution.failed")
+  for (let i = 0; i <= 20; i++) {
+    failed.Fire({ serverId: "remote", data: { sessionID: "failed-" + i, error: { message: "Failure " + i } } })
+  }
+
+  const tree = render()
+  const messages = texts(tree).filter((text) => text.startsWith("Failure "))
+  assert.equal(messages.length, 20)
+  assert.equal(messages[0], "Failure 20")
+  assert.equal(messages.at(-1), "Failure 1")
+  find(tree, (node) => node.kind === "button" && node.props.text === "failed-20").props.onPress({})
+  assert.deepEqual(h.state.tabs, [{ sessionId: "failed-20", server: "remote", focus: true }])
+  const saved = h.stores.failures.Get()
+  assert.equal(saved.length, 20)
+  assert.equal(saved[0].sessionId, "failed-20")
+  assert.ok(!JSON.stringify(saved).includes("Failure 20"))
+  h.state.confirm = true
+  await find(tree, (node) => node.kind === "button" && node.props.text === vi["activity.clearFailures"]).props.onPress({})
+  assert.deepEqual(h.stores.failures.Get(), [])
+  delayed.shift()!()
+})
+
+test("message menu forks before the selected message and opens the child", async () => {
+  const h = harness([])
+  h.state.sessions.set("source", { serverId: "remote" })
+  setup(h.ctx)
+  await flush()
+  h.state.respond = (path: string, method: string, body: unknown, options: unknown) => {
+    assert.equal(method, "POST")
+    assert.equal(path, "/api/session/source/fork")
+    assert.deepEqual(body, { before: "message-1" })
+    assert.deepEqual(options, { server: "remote" })
+    return { ok: true, json: { data: { id: "child" } } }
+  }
+  const menu = contribution(h, "menuItem", (spec: any) => spec.id === "fork-before")
+  menu.spec.run("message-1", { sessionId: "source" })
+  await flush()
+  assert.deepEqual(h.state.tabs, [{ sessionId: "child", server: "remote", focus: true }])
+})
+
+test("settings JSON round-trips and invalid input does not overwrite settings", async () => {
+  const h = harness([])
+  setup(h.ctx)
+  await flush()
+  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "powertools")
+  const press = (key: string) => find(page.spec.render(h.view, {}), (node) => node.kind === "button" && node.props.text === vi[key]).props.onPress({})
+  h.stores.beamSpeed.Set(135)
+  await press("settings.export")
+  const exported = JSON.parse(h.state.clipboard)
+  assert.equal(exported.beamSpeed, 135)
+  assert.ok(!("failures" in exported))
+  h.stores.beamSpeed.Set(100)
+  h.state.confirm = true
+  h.state.prompt = JSON.stringify({ ...exported, beamSpeed: 999 })
+  await press("settings.import")
+  assert.equal(h.stores.beamSpeed.Get(), 100)
+  assert.equal(h.state.toastError, vi["settings.importError"])
+  h.state.prompt = JSON.stringify(exported)
+  await press("settings.import")
+  assert.equal(h.stores.beamSpeed.Get(), 135)
+})
+
+test("overview displays real Go allowance windows when returned by the server", async () => {
+  const h = harness([])
+  const window = { percent: 37, limited: false, resetsAt: NOW }
+  h.state.quota = { status: "ready", generation: 1, json: { data: { go: { rolling: window, weekly: window, monthly: window } } } }
+  setup(h.ctx)
+  await flush()
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "current", directory: "D:/" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  const labels = texts(render())
+  assert.ok(labels.includes(vi["quota.title"]))
+  assert.ok(labels.includes(vi["quota.weekly"]))
+  assert.equal(labels.filter((text) => text.includes("37%")).length, 3)
+})
+
+test("panel renders session details, overview, range filter, stale error and empty chart states", async () => {
+  const roots = [
+    makeSession({
+      id: "s1",
+      title: "Session one",
+      cost: 2,
+      tokens: { input: 100, output: 50, reasoning: 10, cache: { read: 800, write: 50 } },
+      model: { providerID: "magpie", id: "m1" },
+      time: { created: NOW - DAY, updated: NOW - DAY },
+    }),
+    makeSession({
+      id: "s2",
+      title: "Old session",
+      cost: 10,
+      tokens: { input: 10, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+      model: { providerID: "magpie", id: "m2" },
+      time: { created: NOW - 20 * DAY, updated: NOW - 20 * DAY },
+    }),
+    makeSession({ id: "kid", parentID: "s1", cost: 0.5, time: { created: NOW, updated: NOW } }),
+  ]
+  const h = harness(roots)
+  h.state.sessions.set("s1", {
+    id: "s1",
+    version: 3,
+    title: "Session one",
+    cost: 2,
+    usage: { input: 100, output: 50, reasoning: 10, cacheRead: 800, cacheWrite: 50 },
+    usageProviderId: "magpie",
+    usageModelId: "m1",
+    providerId: "magpie",
+    modelId: "m1",
+  })
+  h.state.models.set("magpie/m1", { modelName: "Model One", providerName: "Provider One", contextLimit: 2000, outputLimit: 500 })
+  h.state.models.set("magpie/m2", { modelName: "Model Two", providerName: "Provider Two", contextLimit: 1000 })
+  setup(h.ctx)
+  await flush()
+
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const props = { sessionId: "s1", directory: "D:/" }
+  const sessionTree = panel.spec.render(h.view, props)
+  const sessionTexts = texts(sessionTree)
+  assert.ok(sessionTexts.includes(vi["session.tokensTitle"]))
+  assert.ok(sessionTexts.includes("Model One"))
+  assert.ok(sessionTexts.includes("Provider One"))
+
+  // Session missing from the overview shows dashes instead of last-step tokens.
+  h.state.sessions.set("fresh", {
+    id: "fresh",
+    version: 1,
+    cost: 0.25,
+    usage: { input: 5000, output: 50, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+    usageProviderId: "magpie",
+    usageModelId: "m1",
+  })
+  const freshTexts = texts(panel.spec.render(h.view, { sessionId: "fresh", directory: "D:/" }))
+  assert.ok(!freshTexts.includes(vi["session.tokensTitle"]), "no cumulative card before overview has the session")
+  assert.ok(freshTexts.includes("—"))
+  assert.ok(freshTexts.includes(vi["session.lastTurn"]))
+
+  // Overview tab
+  const tabNode = find(sessionTree, (node) => node.kind === "tabs")
+  tabNode.props.onChange({ value: "overview" })
+  let tree = panel.spec.render(h.view, props)
+  let treeTexts = texts(tree)
+  assert.ok(treeTexts.includes(vi["overview.note"]))
+  assert.ok(treeTexts.includes(vi["overview.chartTitle"]))
+  const modelTable = find(tree, (node) => node.kind === "table" && node.props.columns.some((column: any) => column.key === "cache"))
+  assert.ok(modelTable.props.rows.some((row: any) => row.name === "Model One" && row.cache === "84%"))
+  const chart = find(tree, (node) => node.kind === "chart")
+  assert.equal(chart.props.labels.length, 14)
+  assert.equal(chart.props.series[0].values.reduce((a: number, b: number) => a + b, 0), 2)
+  const table = find(tree, (node) => node.kind === "table")
+  assert.deepEqual(table.props.rows.map((row: any) => row.name), ["Model Two", "Model One"])
+
+  // 7-day filter counts only roots updated in the window.
+  const segmented = find(tree, (node) => node.kind === "segmented")
+  assert.equal(segmented.props.value, "30d")
+  segmented.props.onChange({ value: "7d" })
+  tree = panel.spec.render(h.view, props)
+  treeTexts = texts(tree)
+  assert.ok(treeTexts.includes("$2.00"))
+  assert.ok(!treeTexts.includes("$12.00"))
+
+  // Failed refresh keeps old data visible and explains it is stale.
+  h.state.respond = () => ({ ok: false, status: 500, json: null, error: "boom" })
+  const refresh = find(tree, (node) => node.kind === "iconButton" && node.props.icon === "refresh")
+  await refresh.props.onPress({})
+  await flush()
+  tree = panel.spec.render(h.view, props)
+  treeTexts = texts(tree)
+  assert.ok(treeTexts.includes(vi["overview.error"].replace("{{message}}", "boom") + " " + vi["overview.stale"]))
+  assert.ok(treeTexts.includes("$2.00"), "previous numbers stay on screen")
+
+  // Offline server shows the localized offline message.
+  h.state.live = false
+  await find(tree, (node) => node.kind === "iconButton" && node.props.icon === "refresh").props.onPress({})
+  await flush()
+  treeTexts = texts(panel.spec.render(h.view, props))
+  assert.ok(treeTexts.includes(vi["overview.error"].replace("{{message}}", vi["overview.offline"]) + " " + vi["overview.stale"]))
+
+  // Free sessions: chart says no cost rather than no sessions.
+  const free = harness([makeSession({ id: "f1", cost: 0, time: { created: NOW - DAY, updated: NOW - DAY } })])
+  setup(free.ctx)
+  await flush()
+  const freePanel = contribution(free, "panel", (spec: any) => spec.id === "usage")
+  const freeSession = freePanel.spec.render(free.view, props)
+  find(freeSession, (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  const freeTexts = texts(freePanel.spec.render(free.view, props))
+  assert.ok(freeTexts.includes(vi["overview.noCost"]))
+  assert.ok(!freeTexts.includes(vi["overview.empty"]))
+
+  // Context popover renders for the session it was opened from.
+  const pop = contribution(h, "popover", (spec: any) => spec.id === "context")
+  const menu = pop.spec.render(h.view, { data: { sessionId: props.sessionId } })
+  assert.ok(menu)
+  assert.equal(menu.props.w, 300)
+  assert.equal(menu.props.fill, "bg-base")
+  assert.equal(menu.props.shadow, "floating")
+  assert.equal(menu.props.maxH, 520)
+  assert.ok(texts(menu).includes(vi["pill.title"]))
+  assert.ok(texts(menu).includes("Model One"))
+  assert.ok(texts(pop.spec.render(h.view, { data: { sessionId: "missing" } })).includes(vi["session.noSession"]))
+  assert.equal(pop.spec.width, 300)
+})
+
+test("overview loads nothing when the server is offline and reports the error", async () => {
+  const h = harness([makeSession({ id: "s1", cost: 1 })])
+  h.state.live = false
+  setup(h.ctx)
+  await flush()
+  assert.equal(h.state.requests.length, 0)
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const tree = panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
+  find(tree, (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  const errorTexts = texts(panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" }))
+  assert.ok(errorTexts.includes(vi["overview.error"].replace("{{message}}", vi["overview.offline"])))
+  assert.ok(!errorTexts.join(" ").includes(vi["overview.stale"]))
+})
+
+test("language change re-registers translated titles and keeps locale catalogs in sync", async () => {
+  const h = harness([makeSession({ id: "s1", cost: 1, time: { created: NOW - DAY, updated: NOW - DAY } })])
+  setup(h.ctx)
+  await flush()
+  const oldPanel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const oldCommand = contribution(h, "command", (spec: any) => spec.id === "usage")
+  const oldPopover = contribution(h, "popover", (spec: any) => spec.id === "context")
+  assert.equal(oldPanel.spec.title, vi["panel.title"])
+
+  h.state.locale = "en"
+  h.i18nChanged.Fire({ id: "en" })
+  const newPanel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const newCommand = contribution(h, "command", (spec: any) => spec.id === "usage")
+  const newPage = contribution(h, "settingsPage", (spec: any) => spec.id === "powertools")
+  const newPopover = contribution(h, "popover", (spec: any) => spec.id === "context")
+  assert.notEqual(newPanel, oldPanel)
+  assert.equal(oldPanel.withdrawn, true)
+  assert.equal(oldCommand.withdrawn, true)
+  assert.equal(oldPopover.withdrawn, true)
+  assert.equal(newPopover.spec.title, en["pill.title"])
+  assert.equal(h.log.all.filter((item: any) => item.kind === "panel").length, 2)
+  assert.equal(newPanel.spec.title, en["panel.title"])
+  assert.equal(newCommand.spec.title, en["command.usage"])
+  assert.equal(newPage.spec.entries[0].title, en["settings.pill"])
+  const tree = newPanel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
+  find(tree, (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  assert.ok(texts(newPanel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })).includes(en["overview.note"]))
+
+  // Both catalogs carry the same keys and placeholders.
+  assert.deepEqual(Object.keys(vi).sort(), Object.keys(en).sort())
+  const placeholders = (text: string) => [...text.matchAll(/\{\{(\w+)\}\}/g)].map((match) => match[1]).sort().join(",")
+  for (const key of Object.keys(vi)) assert.equal(placeholders(vi[key]), placeholders(en[key]), key)
+})
+
+test("live events refresh the panel and trigger a throttled reload", async () => {
+  const h = harness([makeSession({ id: "s1", cost: 1 })])
+  setup(h.ctx)
+  await flush()
+  assert.equal(h.state.requests.length, 1)
+  assert.equal(delayed.length, 0)
+
+  h.eventSignals.get("session.usage.updated").Fire({ data: { sessionID: "s1" } })
+  assert.equal(delayed.length, 1)
+  h.eventSignals.get("session.usage.updated").Fire({ data: { sessionID: "s1" } })
+  assert.equal(delayed.length, 1, "bursts are coalesced")
+
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  find(panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" }), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  const before = panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
+  assert.ok(texts(before).includes("$1.00"))
+
+  h.state.now = NOW + 15000
+  h.state.overview = [makeSession({ id: "s1", cost: 4 })]
+  delayed.shift()!()
+  await flush()
+  assert.equal(h.state.requests.length, 2, "auto reloads after more than 10s")
+  const textsAfter = texts(panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" }))
+  assert.ok(textsAfter.includes("$4.00"))
+
+  // A reload within 10 seconds of the last one only redraws.
+  h.eventSignals.get("session.usage.updated").Fire({ data: { sessionID: "s1" } })
+  delayed.shift()!()
+  await flush()
+  assert.equal(h.state.requests.length, 2)
+})
+
+test("overview isolates paginated requests and stale totals when switching servers", async () => {
+  const h = harness([])
+  const requests: { path: string; server: string }[] = []
+  let finishPage!: (value: unknown) => void
+  h.state.respond = (path: string, _method: string, _body: unknown, options: { server: string }) => {
+    requests.push({ path, server: options.server })
+    if (options.server === "remote") return { ok: false, status: 503 }
+    return new Promise((resolve) => { finishPage = resolve })
+  }
+  setup(h.ctx)
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  finishPage({ ok: true, json: { data: [makeSession({ id: "s1", cost: 12 })] } })
+  await flush()
+  assert.ok(texts(render()).includes("$12.00"))
+
+  h.ctx.services.Server.Connected.Fire(true)
+  h.state.server = "remote"
+  h.state.serversChanged.Fire()
+  assert.ok(!texts(render()).includes("$12.00"))
+  finishPage({ ok: true, json: { data: [], cursor: { next: "local-only" } } })
+  await flush()
+  assert.deepEqual(requests, ["local", "local", "remote"].map((server) => ({
+    path: "/api/session?limit=100&order=desc", server,
+  })))
+  assert.ok(!texts(render()).includes("$12.00"))
+})
+
+test("overview lets a slow automatic refresh finish during continued activity", async () => {
+  const h = harness([])
+  setup(h.ctx)
+  await flush()
+  let finishPage!: (value: unknown) => void
+  h.state.respond = () => new Promise((resolve) => { finishPage = resolve })
+  for (const elapsed of [15000, 30000, 45000]) {
+    h.state.now = NOW + elapsed
+    h.eventSignals.get("session.usage.updated").Fire({ data: { sessionID: "s1" } })
+    delayed.shift()!()
+  }
+  assert.equal(h.state.requests.length, 2)
+  h.state.overview = [makeSession({ id: "s1", cost: 7 })]
+  h.state.respond = null
+  finishPage({ ok: true, json: { data: [makeSession({ id: "s1", cost: 1 })] } })
+  await flush()
+  assert.equal(h.state.requests.length, 3, "queued activity triggers one follow-up after the slow response")
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  const output = texts(render())
+  assert.ok(output.includes("$7.00"))
+  assert.ok(output.includes(vi["overview.byModel"]))
+})
+
+test("working frame beam follows the routed session and its settings", async () => {
+  const h = harness([])
+  h.state.routed = { id: "s1", busy: false, status: "idle", version: 1 }
+  setup(h.ctx)
+  await flush()
+  const activeShader = () => h.log.contributions.find((item: any) => item.kind === "windowShader")
+  assert.deepEqual(h.state.shaderLoads, [], "shader loads lazily when first needed")
+  assert.equal(activeShader(), undefined)
+
+  h.state.routed.busy = true
+  h.state.routed.status = "busy"
+  h.state.sessionsChanged.Fire(h.state.routed)
+  const first = activeShader()
+  assert.ok(first)
+  assert.equal(first.spec.target, "timeline")
+  assert.equal(first.spec.shader, "shader-1")
+  assert.equal(first.spec.clock, true)
+  assert.equal(first.spec.pending, "unshaded")
+  assert.equal(first.spec.uniforms.length, 36)
+  assert.equal(first.spec.uniforms[32], 6)
+  assert.deepEqual(first.spec.uniforms.slice(0, 4), [0.26, 0.52, 0.96, 1])
+  assert.deepEqual(h.state.shaderLoads, ["beam.wgsl"])
+
+  // Unrelated session updates keep the same contribution.
+  h.state.sessionsChanged.Fire({ id: "other", busy: false })
+  assert.equal(activeShader(), first)
+
+  // Palette, speed and thickness update through stores from any window.
+  h.stores.beamPalette.Set("neon")
+  assert.equal(first.withdrawn, true)
+  const neon = activeShader()
+  assert.notEqual(neon, first)
+  assert.equal(neon.spec.uniforms[32], 4)
+  assert.deepEqual(neon.spec.uniforms.slice(0, 4), [0, 0.84, 0.98, 1])
+  h.stores.beamSpeed.Set(50)
+  const slow = activeShader()
+  assert.equal(slow.spec.uniforms[33], 0.5)
+  h.stores.beamThickness.Set(150)
+  const thick = activeShader()
+  assert.equal(thick.spec.uniforms[34], 1.5)
+  assert.deepEqual(h.state.shaderLoads, ["beam.wgsl"], "shader loads only once")
+
+  // Waiting for the user switches to the slow amber cue; routing to an idle session stops it.
+  const working = activeShader()
+  h.state.routed.status = "waiting-permission"
+  h.state.sessionsChanged.Fire(h.state.routed)
+  const waiting = activeShader()
+  assert.ok(waiting && waiting !== working)
+  assert.equal(waiting.spec.uniforms[32], 5, "amber waiting palette")
+  assert.deepEqual(waiting.spec.uniforms.slice(0, 4), [0.86, 0.35, 0.02, 0.35])
+  assert.equal(waiting.spec.uniforms[33], 0.25, "waiting speed is slower and clamped")
+  h.state.routed.status = "waiting-question"
+  h.state.sessionsChanged.Fire(h.state.routed)
+  assert.equal(activeShader(), waiting, "same amber cue for waiting-question")
+  h.state.routed = { id: "s2", busy: false, status: "idle" }
+  h.state.routedChanged.Fire(h.state.routed)
+  assert.equal(activeShader(), undefined)
+  h.state.routed = { id: "s2", busy: true, status: "busy" }
+  h.state.routedChanged.Fire(h.state.routed)
+  const resumed = activeShader()
+  assert.ok(resumed && resumed !== waiting)
+  assert.equal(resumed.spec.uniforms[32], 4, "back to the chosen palette")
+  assert.equal(resumed.spec.uniforms[33], 0.5)
+
+  // The master switch withdraws and restores it.
+  h.stores.beam.Set(false)
+  assert.equal(activeShader(), undefined)
+  h.stores.beam.Set(true)
+  assert.ok(activeShader())
+
+  // Settings page exposes every effect control.
+  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "powertools")
+  assert.deepEqual(
+    page.spec.entries.map((entry: any) => entry.id),
+    ["pill", "footer", "speed", "beam", "beamTarget", "beamPalette", "beamSpeed", "beamThickness", "beamPreview"],
+  )
+  const control = (id: string) => {
+    const found = walk(page.spec.render(h.view, {})).find((node) => node.kind === "settingsRow" && node.props.id === id)
+    assert.ok(found, "row exists: " + id)
+    return found.children[0]
+  }
+  assert.equal(control("beam").props.checked, true)
+  const target = control("beamTarget")
+  assert.equal(target.kind, "select")
+  assert.deepEqual(target.props.options.map((option: any) => option.value), ["content", "timeline", "sidebar"])
+  assert.equal(target.props.value, "timeline")
+  target.props.onChange({ value: "timeline" })
+  assert.equal(h.stores.beamTarget.Get(), "timeline")
+  assert.equal(activeShader().spec.target, "timeline")
+  target.props.onChange({ value: "window" })
+  assert.equal(h.stores.beamTarget.Get(), "timeline", "unknown areas are ignored")
+  const palette = control("beamPalette")
+  assert.equal(palette.kind, "select")
+  assert.deepEqual(palette.props.options.map((option: any) => option.value), ["gemini", "aurora", "colorful", "neon"])
+  assert.equal(palette.props.value, "neon")
+  assert.equal(palette.props.disabled, false)
+  palette.props.onChange({ value: "aurora" })
+  assert.equal(h.stores.beamPalette.Get(), "aurora")
+  assert.equal(activeShader().spec.uniforms[32], 4)
+  const speed = control("beamSpeed")
+  assert.equal(speed.kind, "slider")
+  assert.equal(speed.props.min, 25)
+  assert.equal(speed.props.max, 200)
+  assert.equal(speed.props.value, 50)
+  speed.props.onChange({ numberValue: 75 })
+  assert.equal(h.stores.beamSpeed.Get(), 75)
+  assert.equal(activeShader().spec.uniforms[33], 0.75)
+  const thickness = control("beamThickness")
+  thickness.props.onChange({ numberValue: 125 })
+  assert.equal(h.stores.beamThickness.Get(), 125)
+  assert.equal(activeShader().spec.uniforms[34], 1.25)
+
+  // Preview keeps the beam on while idle; reset turns preview off and restores defaults.
+  h.state.routed.busy = false
+  h.state.routed.status = "idle"
+  h.state.sessionsChanged.Fire(h.state.routed)
+  assert.equal(activeShader(), undefined)
+  const beforePreview = delayed.length
+  control("beamPreview").props.onChange({ checked: true })
+  assert.ok(activeShader(), "preview attaches while idle")
+  assert.equal(delayed.length, beforePreview + 1, "preview schedules its auto-off timer")
+  const firstPreviewTimer = delayed[delayed.length - 1]
+  control("beam").props.onChange({ checked: false })
+  assert.equal(activeShader(), undefined, "master switch wins over preview")
+  assert.equal(control("beamPreview").props.checked, false, "turning the beam off also ends preview")
+  assert.equal(control("beamPalette").props.disabled, true)
+  control("beam").props.onChange({ checked: true })
+  assert.equal(activeShader(), undefined, "re-enabling the beam does not resurrect a cancelled preview")
+  control("beamPreview").props.onChange({ checked: true })
+  assert.ok(activeShader())
+  const reset = find(page.spec.render(h.view, {}), (node) => node.kind === "button" && node.props.text === vi["settings.reset"])
+  reset.props.onPress({})
+  assert.equal(activeShader(), undefined, "reset ends preview")
+  assert.equal(h.stores.beamPalette.Get(), "gemini")
+  assert.equal(h.stores.beamSpeed.Get(), 100)
+  assert.equal(h.stores.beamThickness.Get(), 100)
+  assert.equal(h.stores.beamTarget.Get(), "timeline")
+  assert.equal(control("beamPreview").props.checked, false)
+  assert.equal(control("beamPalette").props.disabled, false)
+
+  // A forgotten preview switches itself off when its timer fires; stale timers are ignored.
+  control("beamPreview").props.onChange({ checked: true })
+  assert.ok(activeShader())
+  const previewTimer = delayed[delayed.length - 1]
+  previewTimer()
+  assert.equal(activeShader(), undefined, "preview auto-off")
+  assert.equal(control("beamPreview").props.checked, false)
+  control("beamPreview").props.onChange({ checked: true })
+  const secondTimer = delayed[delayed.length - 1]
+  firstPreviewTimer()
+  assert.ok(activeShader(), "a cancelled timer from an earlier preview does nothing")
+  secondTimer()
+  assert.equal(activeShader(), undefined)
+})
+
+test("beam degrades quietly when shaders are unavailable", async () => {
+  for (const mode of ["null", "throw"]) {
+    const h = harness([])
+    h.state.shaderResult = mode === "null" ? null : undefined
+    h.state.shaderThrows = mode === "throw"
+    h.state.routed = { id: "s1", busy: true, status: "busy", version: 1 }
+    setup(h.ctx)
+    await flush()
+    assert.deepEqual(h.state.shaderLoads, ["beam.wgsl"])
+    assert.equal(h.log.contributions.filter((item: any) => item.kind === "windowShader").length, 0)
+    h.state.sessionsChanged.Fire(h.state.routed)
+    assert.deepEqual(h.state.shaderLoads, ["beam.wgsl"], "a failed load is not retried on every event")
+    const page = contribution(h, "settingsPage", (spec: any) => spec.id === "powertools")
+    assert.ok(page.spec.render(h.view, {}))
+  }
+})
+
+test("reduced motion pauses the beam and disables preview", async () => {
+  const h = harness([])
+  h.state.reducedMotion = true
+  h.state.routed = { id: "s1", busy: true, status: "busy", version: 1 }
+  setup(h.ctx)
+  await flush()
+  const activeShader = () => h.log.contributions.find((item: any) => item.kind === "windowShader")
+  assert.deepEqual(h.state.shaderLoads, [], "no shader work while reduced motion is on")
+  assert.equal(activeShader(), undefined)
+  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "powertools")
+  const preview = () => {
+    const row = walk(page.spec.render(h.view, {})).find((node) => node.kind === "settingsRow" && node.props.id === "beamPreview")
+    return row.children[0]
+  }
+  assert.ok(texts(page.spec.render(h.view, {})).includes(vi["settings.beamReducedMotion"]))
+  assert.equal(preview().props.disabled, true)
+
+  // Turning reduced motion off brings the beam back; turning it on withdraws it again.
+  h.state.reducedMotion = false
+  h.state.reducedMotionChanged.Fire(false)
+  assert.ok(activeShader())
+  assert.equal(preview().props.disabled, false)
+  assert.ok(!texts(page.spec.render(h.view, {})).includes(vi["settings.beamReducedMotion"]))
+  h.state.reducedMotion = true
+  h.state.reducedMotionChanged.Fire(true)
+  assert.equal(activeShader(), undefined)
+  assert.equal(preview().props.disabled, true)
+})
+
+const speedMessages: any[] = [
+  {
+    id: "u1",
+    type: "user",
+    time: { created: 500 },
+  },
+  {
+    id: "a3",
+    type: "assistant",
+    time: { created: 20000, firstToken: 20500, streamed: 22500, completed: 22600 },
+    tokens: { input: 250, output: 250, reasoning: 0, cache: { read: 0, write: 0 } },
+    content: [],
+    model: { providerID: "magpie", id: "m2" },
+    cost: 0.02,
+    error: "boom",
+    retry: true,
+  },
+  {
+    id: "a1",
+    type: "assistant",
+    time: { created: 1000, firstToken: 1300, streamed: 5300, completed: 5350 },
+    tokens: { input: 100, output: 300, reasoning: 100, cache: { read: 900, write: 0 } },
+    content: [
+      { type: "reasoning", text: "r".repeat(200) },
+      { type: "tool", time: { created: 6000, ran: 6100, completed: 9000 } },
+    ],
+    model: { providerID: "magpie", id: "m1" },
+    cost: 0.01,
+  },
+  {
+    id: "a2",
+    type: "assistant",
+    time: { created: 10000, firstToken: 10200, streamed: 13000, completed: 13050 },
+    tokens: { input: 100, output: 200, reasoning: 0, cache: { read: 0, write: 100 } },
+    content: [],
+    model: { providerID: "magpie", id: "m1" },
+  },
+]
+
+test("speed views distinguish failed loads and mark cached samples as stale", async () => {
+  const h = harness([])
+  h.state.routed = { id: "s1" }
+  h.state.sessions.set("s1", { id: "s1", version: 1, cost: 0 })
+  const failure = (path: string) => path.includes("/message")
+    ? { ok: false, status: 503 }
+    : { ok: true, json: { data: [] } }
+  h.state.respond = failure
+  setup(h.ctx)
+  await flush()
+  const pop = contribution(h, "popover", (spec: any) => spec.id === "speed")
+  const render = () => texts(pop.spec.render(h.view, { data: { sessionId: "s1" } }))
+  assert.ok(render().includes(vi["speed.loadError"]))
+  assert.ok(!render().includes(vi["speed.empty"]))
+
+  h.state.respond = null
+  h.state.messages = speedMessages
+  h.state.routedChanged.Fire()
+  await flush()
+  h.state.respond = failure
+  h.state.now += 60000
+  h.state.routedChanged.Fire()
+  await flush()
+  const stale = vi["speed.stale"].replace("{{time}}", new Date(NOW).toLocaleString("vi"))
+  assert.ok(render().includes(stale))
+  const gauge = contribution(h, "slot", (spec: any) => spec.id === "speed-gauge")
+  const node = gauge.spec.render(h.view, { sessionId: "s1" })
+  assert.ok(texts(node).includes("125.0 tok/s"))
+  assert.ok(find(node, (child: any) => child.kind === "box").props.help.includes(stale))
+})
+
+test("speed gauge follows routed session speed and opens the session popover", async () => {
+  const overview = [
+    makeSession({
+      id: "s1",
+      cost: 1.25,
+      tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 350, write: 0 } },
+      model: { providerID: "magpie", id: "m2" },
+    }),
+  ]
+  const h = harness(overview)
+  h.state.routed = { id: "s1", busy: false, status: "idle", version: 1 }
+  h.state.sessions.set("s1", {
+    id: "s1",
+    version: 1,
+    cost: 1.25,
+    usage: { input: 100, output: 50, reasoning: 0, cacheRead: 350, cacheWrite: 0 },
+    usageProviderId: "magpie",
+    usageModelId: "m2",
+  })
+  h.state.models.set("magpie/m1", { modelName: "Model One", providerName: "P", contextLimit: 1000 })
+  h.state.models.set("magpie/m2", { modelName: "Model Two", providerName: "P", contextLimit: 1000 })
+  h.state.messages = speedMessages
+  h.state.turns = [
+    { id: "t1", role: "user", steps: 0 },
+    { id: "t2", role: "assistant", steps: 3 },
+    { id: "t3", role: "user", steps: 0 },
+  ]
+  setup(h.ctx)
+
+  const ring = contribution(h, "slot", (spec: any) => spec.id === "context-ring")
+  const gauge = contribution(h, "slot", (spec: any) => spec.id === "speed-gauge")
+  assert.ok(ring && gauge, "both composer slots are registered")
+  assert.equal(gauge.spec.at, "composer.toolbar")
+  assert.equal(h.state.requests[1], "/api/session/s1/message?type=assistant&limit=20&order=desc")
+
+  const props = { sessionId: "s1", directory: "D:/", compact: false }
+  const pop = contribution(h, "popover", (spec: any) => spec.id === "speed")
+  assert.ok(pop)
+  assert.equal(pop.spec.width, 300)
+  assert.equal(pop.spec.title, vi["speed.title"])
+
+  // While the first load is in flight the gauge stays hidden and the popover shows a loader.
+  assert.equal(gauge.spec.render(h.view, props), null)
+  assert.ok(texts(pop.spec.render(h.view, { data: { sessionId: "s1" } })).includes(vi["speed.loading"]))
+
+  await flush()
+
+  // Gauge: icon + latest speed, colored green above the fast threshold.
+  const shown = renderSlot(h, gauge, props)
+  assert.ok(shown)
+  const button = find(shown, (node: any) => node.kind === "box")
+  assert.equal(button.props.key, "powertools-speed-s1", "gauge button keeps the popover anchor key")
+  assert.equal(button.props.role, "button")
+  assert.equal(button.props.label, vi["speed.title"])
+  assert.match(button.props.help, /125\.0 tok\/s/)
+  const label = texts(shown).find((text: string) => /tok\/s/.test(text))
+  assert.equal(label, "125.0 tok/s")
+  const icon = find(shown, (node: any) => node.kind === "icon")
+  assert.equal(icon.text, "clock")
+  assert.equal(icon.props.color, "status-success")
+  button.props.onPress({})
+  const last = h.state.popovers[h.state.popovers.length - 1]
+  assert.equal(last.id, "speed")
+  assert.equal(last.anchorKey, button.props.key)
+  assert.equal(last.side, "top")
+  assert.equal(last.data.sessionId, "s1")
+
+  // Narrow toolbars still show the latest speed.
+  const compact = gauge.spec.render(h.view, { ...props, compact: true })
+  assert.ok(compact)
+  assert.ok(texts(compact).includes("125.0 tok/s"))
+
+  // Context ring now shows its percentage inline when there is room, and stays compact otherwise.
+  const ringTree = ring.spec.render(h.view, props)
+  assert.ok(texts(ringTree).includes("50%"))
+  assert.equal(texts(ring.spec.render(h.view, { ...props, compact: true })).length, 0)
+
+  // Store toggle hides the gauge from any window; reset restores it.
+  h.stores.speed.Set(false)
+  assert.equal(gauge.spec.render(h.view, props), null)
+  h.stores.speed.Set(true)
+  assert.ok(gauge.spec.render(h.view, props))
+
+  // Session statistics popover.
+  const menu = pop.spec.render(h.view, { data: { sessionId: "s1" } })
+  assert.equal(menu.props.w, 300)
+  assert.equal(menu.props.fill, "bg-base")
+  assert.equal(menu.props.shadow, "floating")
+  const menuTexts = texts(menu)
+  assert.ok(menuTexts.includes(vi["speed.title"]))
+  assert.ok(menuTexts.includes("2 / 3"), "user turns / assistant steps come from the timeline")
+  assert.ok(menuTexts.includes("Model Two"))
+  assert.ok(menuTexts.includes("500"), "total tokens use the session overview when available")
+  assert.ok(menuTexts.includes("$1.25"))
+  assert.ok(menuTexts.includes("100.0 tok/s"), "average speed")
+  assert.ok(menuTexts.includes("125.0 tok/s"), "latest speed")
+  assert.ok(menuTexts.includes("77.8%"), "cumulative cache hit rate")
+  const charts = walk(menu).filter((node: any) => node.kind === "chart")
+  assert.equal(charts.length, 2, "speed line and cache line")
+  assert.deepEqual(charts[0].props.series[0].values, [100, 71.4, 125])
+  assert.deepEqual(charts[0].props.labels, ["#1", "#2", "#3"])
+  assert.equal(charts[1].props.series[0].values.length, 3)
+  assert.deepEqual(charts[1].props.range, [0, 100])
+  assert.ok(menuTexts.includes(vi["speed.chartBoth"]))
+  assert.ok(menuTexts.some((text: string) => text.includes(vi["speed.seriesSpeed"])))
+  assert.ok(menuTexts.some((text: string) => text.includes(vi["speed.seriesCache"])))
+  const more = find(menu, (node: any) => node.kind === "collapsible")
+  assert.ok(more)
+  assert.equal(more.props.title, vi["speed.more"])
+  assert.equal(more.props.open, false)
+  assert.ok(menuTexts.includes(vi["speed.toolCalls"]))
+  assert.ok(menuTexts.includes(vi["speed.byModel"]))
+  assert.ok(menuTexts.includes("Model One · 2"))
+  assert.ok(menuTexts.includes("Model Two · 1"))
+  assert.ok(menuTexts.includes("3.0s"), "tool time")
+  more.props.onToggle({ open: true })
+  assert.equal(find(pop.spec.render(h.view, { data: { sessionId: "s1" } }), (node: any) => node.kind === "collapsible").props.open, true)
+
+  // Unknown sessions still get a friendly message.
+  assert.ok(texts(pop.spec.render(h.view, { data: { sessionId: "missing" } })).includes(vi["session.noSession"]))
+
+  // Switching to a session without assistant replies hides the gauge and explains the popover.
+  h.state.routed = { id: "s2", busy: false, status: "idle", version: 1 }
+  h.state.sessions.set("s2", { id: "s2", version: 1, cost: 0 })
+  h.state.messages = []
+  const beforeSwitch = h.state.requests.length
+  h.state.routedChanged.Fire(h.state.routed)
+  await flush()
+  assert.equal(h.state.requests.length, beforeSwitch + 1)
+  assert.equal(h.state.requests[h.state.requests.length - 1], "/api/session/s2/message?type=assistant&limit=20&order=desc")
+  assert.equal(gauge.spec.render(h.view, { sessionId: "s2", directory: "D:/", compact: false }), null)
+  assert.ok(texts(pop.spec.render(h.view, { data: { sessionId: "s2" } })).includes(vi["speed.empty"]))
+
+  // Finishing a step refreshes the routed session speed, ignoring events for other sessions.
+  h.state.now = NOW + 6000
+  const beforeEnd = h.state.requests.length
+  const timersBeforeEnd = delayed.length
+  h.eventSignals.get("session.execution.succeeded").Fire({ data: { sessionID: "other" } })
+  await flush()
+  assert.equal(h.state.requests.length, beforeEnd)
+  assert.equal(delayed.length, timersBeforeEnd + 1, "activity schedules one debounce timer")
+  const pendingActivity = delayed[delayed.length - 1]
+  h.eventSignals.get("session.execution.succeeded").Fire({ data: { sessionID: "s2" } })
+  await flush()
+  assert.equal(h.state.requests.length, beforeEnd + 1)
+  assert.equal(delayed.length, timersBeforeEnd + 1, "pending activity is coalesced")
+
+  // Activity within the throttle window does not hammer the API; after 4s it refreshes.
+  h.state.messages = speedMessages
+  const speedRequests = () => h.state.requests.filter((path: string) => path.includes("/message")).length
+  pendingActivity()
+  await flush()
+  const beforeActivity = speedRequests()
+  const timersBeforeStep = delayed.length
+  h.eventSignals.get("session.step.ended").Fire({ data: { sessionID: "s2" } })
+  assert.equal(delayed.length, timersBeforeStep + 1, "activity is debounced")
+  delayed[delayed.length - 1]()
+  await flush()
+  assert.equal(speedRequests(), beforeActivity, "throttled within 4 seconds")
+  h.state.now = NOW + 20000
+  h.eventSignals.get("session.step.ended").Fire({ data: { sessionID: "s2" } })
+  delayed[delayed.length - 1]()
+  await flush()
+  assert.equal(speedRequests(), beforeActivity + 1, "refresh after the throttle window")
+  const s2Gauge = gauge.spec.render(h.view, { sessionId: "s2", directory: "D:/", compact: false })
+  assert.ok(s2Gauge)
+  assert.ok(texts(s2Gauge).some((text: string) => /tok\/s/.test(text)))
+
+  // With the speed feature off, switching sessions fetches nothing; turning it back on loads right away.
+  h.stores.speed.Set(false)
+  h.state.requests.length = 0
+  h.state.now = NOW + 30000
+  h.state.routed = { id: "s3", busy: false, status: "idle", version: 1 }
+  h.state.sessions.set("s3", { id: "s3", version: 1, cost: 0 })
+  h.state.routedChanged.Fire(h.state.routed)
+  await flush()
+  assert.equal(h.state.requests.length, 0)
+  h.stores.speed.Set(true)
+  await flush()
+  assert.equal(h.state.requests.length, 1)
+  assert.match(h.state.requests[0], /\/api\/session\/s3\/message/)
+  assert.ok(gauge.spec.render(h.view, { sessionId: "s3", directory: "D:/", compact: false }))
+
+  // Reset restores the speed switch.
+  h.stores.speed.Set(false)
+  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "powertools")
+  const reset = find(page.spec.render(h.view, {}), (node: any) => node.kind === "button" && node.props.text === vi["settings.reset"])
+  reset.props.onPress({})
+  assert.equal(h.stores.speed.Get(), true)
+})
+
+test("speed fetch is skipped when offline and never fires for unrouted sessions", async () => {
+  const offline = harness([])
+  offline.state.live = false
+  offline.state.routed = { id: "s1", busy: false, status: "idle", version: 1 }
+  setup(offline.ctx)
+  await flush()
+  assert.equal(offline.state.requests.length, 0)
+
+  const idle = harness([makeSession({ id: "s1", cost: 1 })])
+  setup(idle.ctx)
+  await flush()
+  assert.equal(idle.state.requests.length, 1, "overview only while no session is routed")
+  idle.state.routed = { id: "s1", busy: false, status: "idle", version: 1 }
+  idle.state.sessions.set("s1", { id: "s1", version: 1, cost: 1 })
+  idle.state.messages = []
+  const before = idle.state.requests.length
+  idle.state.routedChanged.Fire(idle.state.routed)
+  await flush()
+  assert.equal(idle.state.requests.length, before + 1)
+  assert.match(idle.state.requests[before], /\/api\/session\/s1\/message\?type=assistant&limit=20&order=desc$/)
+})

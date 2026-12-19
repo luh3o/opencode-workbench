@@ -1,0 +1,12 @@
+{
+  "extends": "@opencode/plugin/gui-experimental/tsconfig.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true
+  },
+  "include": [
+    "./**/*.ts"
+  ],
+  "files": [
+    "../node_modules/@opencode/plugin/gui-experimental/opencode.d.ts"
+  ]
+}
