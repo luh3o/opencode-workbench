@@ -48,10 +48,12 @@ Nếu nâng cấp từ bản Workbench đầu tiên, hãy chọn **Sao chép cà
 
 ## Cách dùng
 
-- **Cài đặt trên Desktop.** Bấm biểu tượng thanh trượt ở góc trên bên phải để mở cài đặt Workbench.
-- **Bảng tổng hợp trên Desktop.** Gõ `/workbench` trong ô nhập hoặc chọn **Workbench: Mở bảng thống kê** trong bảng lệnh.
-- **Tổng quan và Hoạt động.** Mở một dự án để xem mức sử dụng và chuyển đến phiên gần đây. Mục Hoạt động hiển thị phiên con đang chạy, phiên chờ bạn phản hồi và phiên chạy nền vừa hoàn tất.
-- **Chi tiết phiên.** Mở mục lục để nhảy tới lời nhắn. Sắp xếp các lượt gần đây theo chi phí, lọc lượt lỗi hoặc sao chép cuộc trò chuyện dạng Markdown. Gần ô nhập có thư mục làm việc, nhánh Git, tiến độ danh sách việc và cảnh báo hạn mức OpenCode Go khi có dữ liệu.
+- **Cài đặt trên Desktop.** Bấm biểu tượng thanh trượt ở góc trên bên phải để mở cài đặt Workbench, gồm cả **Mật độ bảng** (Thoáng hoặc Gọn) cho các thẻ và danh sách của Workbench.
+- **Xem nhanh.** Bấm nút Workbench trên thanh tiêu đề để xem nhanh chi phí, token, số phiên và số tác vụ đang chạy hoặc chờ phản hồi trong khoảng đã chọn. Huy hiệu ứng dụng đếm các phiên chạy nền đã xong khi bạn vắng mặt cho tới khi bạn mở chúng.
+- **Bảng tổng hợp trên Desktop.** Gõ `/workbench` trong ô nhập hoặc chọn **Workbench: Mở bảng thống kê** trong bảng lệnh. Bảng có ba thẻ **Phiên**, **Tổng quan** và **Hoạt động**.
+- **Tổng quan.** Lọc theo 7 ngày, 30 ngày hoặc tất cả, xem tổng số, biểu đồ chi phí 14 ngày và mức sử dụng theo dự án. Mở một dự án để xem mức sử dụng và chuyển đến phiên gần đây. Tìm trong các phiên gần đây, kể cả lệnh và kết quả terminal, tải thêm phiên và thêm kết quả khi cần.
+- **Hoạt động.** Xem phiên đang chạy và phiên con, phiên chờ cấp quyền hoặc chờ trả lời, phiên chạy nền vừa hoàn tất và các lỗi gần đây.
+- **Chi tiết phiên.** Mở mục lục để nhảy tới lời nhắn, tìm trong mục lục hoặc tìm toàn văn cuộc trò chuyện. Sắp xếp các lượt gần đây theo chi phí, lọc lượt lỗi hoặc sao chép cuộc trò chuyện dạng Markdown. Mở **Nhánh Git** để xem nhánh hiện tại, lọc nhánh, liệt kê worktree của dự án và xem các thay đổi trong thư mục làm việc. Gần ô nhập có thư mục làm việc, nhánh Git, tiến độ danh sách việc và cảnh báo hạn mức OpenCode Go khi có dữ liệu.
 - **Viền sáng trên Desktop.** Trong cài đặt Workbench, mở **Hiệu ứng** để chọn vùng đặt viền, bảng màu, tốc độ và độ dày. Bật **Xem thử** để xem hiệu ứng.
 - **Giao diện dòng lệnh.** Gõ `/workbench` hoặc `/usage` để mở bảng thống kê.
 
