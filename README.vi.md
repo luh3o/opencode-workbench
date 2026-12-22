@@ -50,6 +50,8 @@ Nếu nâng cấp từ bản Workbench đầu tiên, hãy chọn **Sao chép cà
 
 - **Cài đặt trên Desktop.** Bấm biểu tượng thanh trượt ở góc trên bên phải để mở cài đặt Workbench.
 - **Bảng tổng hợp trên Desktop.** Gõ `/workbench` trong ô nhập hoặc chọn **Workbench: Mở bảng thống kê** trong bảng lệnh.
+- **Tổng quan và Hoạt động.** Mở một dự án để xem mức sử dụng và chuyển đến phiên gần đây. Mục Hoạt động hiển thị phiên con đang chạy, phiên chờ bạn phản hồi và phiên chạy nền vừa hoàn tất.
+- **Chi tiết phiên.** Mở mục lục để nhảy tới lời nhắn. Sắp xếp các lượt gần đây theo chi phí, lọc lượt lỗi hoặc sao chép cuộc trò chuyện dạng Markdown. Gần ô nhập có thư mục làm việc, nhánh Git, tiến độ danh sách việc và cảnh báo hạn mức OpenCode Go khi có dữ liệu.
 - **Viền sáng trên Desktop.** Trong cài đặt Workbench, mở **Hiệu ứng** để chọn vùng đặt viền, bảng màu, tốc độ và độ dày. Bật **Xem thử** để xem hiệu ứng.
 - **Giao diện dòng lệnh.** Gõ `/workbench` hoặc `/usage` để mở bảng thống kê.
 

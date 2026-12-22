@@ -13,6 +13,7 @@ export type Usage = {
 export type RawSession = {
   id: string;
   parentID?: string;
+  projectID?: string;
   title?: string;
   agent?: string;
   cost?: number;
@@ -39,6 +40,7 @@ export type Summary = {
   usage: Usage;
   cacheHit: number;
   models: ModelRow[];
+  projects: { key: string; projectID?: string; directory?: string; cost: number; usage: Usage; sessions: RawSession[] }[];
   recent: RawSession[];
   daily: { labels: string[]; values: number[] };
 };
@@ -181,11 +183,22 @@ export function summarize(sessions: RawSession[], opts: SummarizeOptions): Summa
   let cost = 0;
   let usage = emptyUsage();
   const byModel: Record<string, ModelRow> = {};
+  const byProject = new Map<string, Summary["projects"][number]>();
   for (const s of scoped) {
     const c = num(s.cost);
     const u = toUsage(s.tokens);
     cost += c;
     usage = addUsage(usage, u);
+    const projectID = s.projectID && s.projectID !== "global" ? s.projectID : undefined;
+    const directory = s.location?.directory;
+    const path = directory?.replace(/[\\/]+$/, "") || directory;
+    const normalizedPath = path && /^[a-z]:|^\\\\/i.test(path) ? path.replace(/\\/g, "/").toLowerCase() : path;
+    const projectKey = projectID ? "project:" + projectID : "directory:" + (normalizedPath ?? "");
+    const project = byProject.get(projectKey) ?? { key: projectKey, projectID, directory, cost: 0, usage: emptyUsage(), sessions: [] };
+    project.cost += c;
+    project.usage = addUsage(project.usage, u);
+    project.sessions.push(s);
+    byProject.set(projectKey, project);
     const providerId = (s.model && s.model.providerID) || "";
     const modelId = (s.model && s.model.id) || "";
     const key = providerId + "/" + modelId;
@@ -213,10 +226,11 @@ export function summarize(sessions: RawSession[], opts: SummarizeOptions): Summa
     })
     .sort((a, b) => b.cost - a.cost || b.sessions - a.sessions);
 
-  const recent = scoped
-    .slice()
-    .sort((a, b) => ((b.time && (b.time.updated || b.time.created)) || 0) - ((a.time && (a.time.updated || a.time.created)) || 0))
-    .slice(0, opts.recentLimit || 10);
+  const newestFirst = (a: RawSession, b: RawSession) =>
+    (b.time?.updated || b.time?.created || 0) - (a.time?.updated || a.time?.created || 0);
+  const recent = scoped.slice().sort(newestFirst).slice(0, opts.recentLimit || 10);
+  const projects = [...byProject.values()].sort((a, b) => b.cost - a.cost || b.sessions.length - a.sessions.length);
+  for (const project of projects) project.sessions.sort(newestFirst);
 
   return {
     count: scoped.length,
@@ -224,6 +238,7 @@ export function summarize(sessions: RawSession[], opts: SummarizeOptions): Summa
     usage,
     cacheHit: cacheHitRate(usage),
     models,
+    projects,
     recent,
     daily: dailyCost(roots, 14, now, opts.utcOffset),
   };
@@ -236,19 +251,58 @@ export function summarize(sessions: RawSession[], opts: SummarizeOptions): Summa
 export type SpeedPart = {
   type?: string
   text?: string
+  name?: string
+  state?: { status?: string; input?: unknown; content?: { type?: string; text?: string }[] }
   time?: { created?: number; ran?: number; completed?: number }
+}
+
+export function latestTaskProgress(messages: SpeedMessage[]) {
+  const ordered = messages.slice().sort((a, b) => (b.time?.created ?? 0) - (a.time?.created ?? 0))
+  for (const message of ordered) {
+    const update = message.content?.findLast((part) =>
+      part.type === "tool" && part.name === "todowrite" && part.state?.status === "completed")
+    const input = update?.state?.input
+    const todos = input && typeof input === "object" && "todos" in input ? input.todos : undefined
+    if (!Array.isArray(todos)) continue
+    const tasks = todos.filter((item) => typeof item?.content === "string" && typeof item?.status === "string")
+    if (!tasks.length) return null
+    return {
+      done: tasks.filter((item) => item.status === "completed").length,
+      total: tasks.length,
+      current: tasks.find((item) => item.status === "in_progress")?.content as string | undefined,
+    }
+  }
+  return null
 }
 
 export type SpeedMessage = {
   id?: string
   type?: string
+  text?: string
   time?: { created?: number; firstToken?: number; streamed?: number; completed?: number }
   tokens?: { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } }
   content?: SpeedPart[]
   model?: { id?: string; providerID?: string }
   error?: any
+  finish?: string
   retry?: any
   cost?: number
+}
+
+export function visibleMessageText(message: SpeedMessage): string {
+  if (message.type === "user") return message.text ?? ""
+  if (message.type !== "assistant") return ""
+  return message.content?.filter((part) => part.type === "text").map((part) => part.text).join("\n\n") ?? ""
+}
+
+export function conversationMarkdown(title: string, messages: SpeedMessage[], labels: { user: string; assistant: string }): string {
+  const heading = title.replace(/\s+/g, " ").trim().replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char] ?? char)
+  const sections = ["# " + heading]
+  for (const message of messages) {
+    const content = visibleMessageText(message)
+    if (content.trim()) sections.push("## " + (message.type === "user" ? labels.user : labels.assistant), content)
+  }
+  return sections.join("\n\n") + "\n"
 }
 
 export type SpeedSample = {

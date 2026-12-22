@@ -22,6 +22,10 @@ name = "speed"
 scope = "global"
 
 [[stores]]
+name = "density"
+scope = "global"
+
+[[stores]]
 name = "beam"
 scope = "global"
 
@@ -65,6 +69,12 @@ page = "workbench"
 title = "Tốc độ & thống kê trong thanh ô nhập"
 description = "Hiện đồng hồ tốc độ (tok/s) cạnh vòng tròn ngữ cảnh; bấm để xem thống kê phiên."
 keywords = "workbench speed tok/s tps telemetry ttft statistics"
+
+[[settings_search]]
+id = "density"
+page = "workbench"
+title = "Mật độ bảng"
+description = "Chọn khoảng cách thoáng hoặc gọn cho các bảng Workbench."
 
 [[settings_search]]
 id = "beam"

@@ -50,6 +50,8 @@ If you're upgrading from the first Workbench build, use **Copy settings JSON** b
 
 - **Desktop settings.** Click the sliders icon at the top right to open Workbench settings.
 - **Desktop usage dashboard.** Enter `/workbench` in the composer or choose **Workbench: Open usage panel** from the command palette.
+- **Overview and Activity.** Expand a project to see its usage and open a recent session. Open Activity to find running child sessions, requests awaiting input and completed background sessions.
+- **Session details.** Open the conversation outline to jump to a prompt. Sort recent turns by cost, filter for errors, or copy the conversation as Markdown. The composer shows the workspace, Git branch, checklist progress and OpenCode Go limits when applicable.
 - **Desktop border effects.** In Workbench settings, open **Effects** to choose the area, palette, speed and thickness. Toggle **Preview** to try it.
 - **Terminal UI.** Enter `/workbench` or `/usage` to open the usage page. The terminal UI displays statistics in Vietnamese.
 

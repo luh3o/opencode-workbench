@@ -96,7 +96,7 @@ test("manifest declares the shader capability, beam stores and search entries", 
   assert.ok(usedStores.length >= 6)
   for (const name of usedStores) assert.ok(declaredStores.includes(name), "store declared: " + name)
   const searchIds = [...toml.matchAll(/\[\[settings_search\]\]\s*\nid = "([^"]+)"/g)].map((match) => match[1])
-  for (const id of ["pill", "footer", "beam", "beamTarget", "beamPalette", "beamSpeed", "beamThickness", "beamPreview"]) {
+  for (const id of ["pill", "footer", "density", "beam", "beamTarget", "beamPalette", "beamSpeed", "beamThickness", "beamPreview"]) {
     assert.ok(searchIds.includes(id), "settings search entry: " + id)
     assert.ok(init.includes('id: "' + id + '"'), "settings row or entry: " + id)
   }

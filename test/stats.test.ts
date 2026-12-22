@@ -12,6 +12,7 @@ import {
   fmtPct,
   fmtSpeed,
   fmtTokens,
+  latestTaskProgress,
   resolveStepSpeed,
   speedTone,
   stepCacheHit,
@@ -21,6 +22,20 @@ import {
   totalTokens,
 } from "../gui/stats.ts"
 import type { RawSession, SpeedMessage } from "../gui/stats.ts"
+
+test("task progress uses the newest completed checklist and respects an empty reset", () => {
+  const update = (created: number, status: string, todos: unknown): SpeedMessage => ({
+    time: { created },
+    content: [{ type: "tool", name: "todowrite", state: { status, input: { todos } } }],
+  })
+  const older = update(1, "completed", [{ status: "completed", content: "first" }])
+  const latest = update(2, "completed", [
+    { status: "completed", content: "first" }, { status: "in_progress", content: "second" },
+  ])
+  const pending = update(3, "running", [{ status: "pending", content: "third" }])
+  assert.deepEqual(latestTaskProgress([older, pending, latest]), { done: 1, total: 2, current: "second" })
+  assert.equal(latestTaskProgress([latest, update(4, "completed", [])]), null)
+})
 
 const DAY = 86400000
 const NOW = Date.UTC(2026, 11, 19, 12, 0, 0)

@@ -89,6 +89,7 @@ function makeI18n(state: any, changed: any) {
     Direction: () => "ltr",
     Plural: (count: number) => (count === 1 ? "one" : "other"),
     Number: (value: number) => String(value),
+    Date: (value: number) => String(value),
     Changed: changed,
   }
 }
@@ -124,6 +125,7 @@ function harness(overview: any[]) {
     respond: null as null | ((path: string) => any),
     routed: null as any,
     reducedMotion: false,
+    badges: [] as number[],
     shaderLoads: [] as string[],
     shaderResult: undefined as string | null | undefined,
     shaderThrows: false,
@@ -148,6 +150,11 @@ function harness(overview: any[]) {
     eventSignals,
     i18nChanged,
     CreateSignal: makeSignal,
+    CreateEditor: (initial = "") => {
+      let text = initial
+      const Changed = makeSignal()
+      return { Text: () => text, SetText: (value: string) => { text = value; Changed.Fire(text) }, Changed }
+    },
     AddPopover: (spec: any) => add("popover", spec),
     AddSlot: (spec: any) => add("slot", spec),
     AddPanel: (spec: any) => add("panel", spec),
@@ -226,12 +233,13 @@ function harness(overview: any[]) {
   Services.App = {
     ReducedMotion: () => state.reducedMotion,
     ReducedMotionChanged: state.reducedMotionChanged,
+    SetBadge: (count?: number) => { state.badges.push(count ?? 0) },
   }
   Services.Timeline = { Turns: (_id?: string) => state.turns }
   Services.Popover = {
     Open: (spec: any) => state.popovers.push(spec),
     Toggle: (spec: any) => state.popovers.push(spec),
-    Close: () => {},
+    Close: () => { state.popoverClosed = (state.popoverClosed ?? 0) + 1 },
     IsOpen: () => false,
   }
 
@@ -459,6 +467,388 @@ test("activity tab prioritizes waiting sessions and opens the selected session",
   delayed.shift()!()
 })
 
+test("Desktop groups waiting child sessions and renders turn, Git, and task details", async () => {
+  const h = harness([])
+  const parent = { id: "parent", title: "Parent", status: "idle", serverId: "remote", projectId: "project+one", directory: "D:/Work tree", version: 1, messagesVersion: 4 }
+  h.state.sessions.set(parent.id, parent)
+  h.state.sessions.set("child", { id: "child", title: "Child", parentId: parent.id, serverId: "remote", status: "waiting-question" })
+  const messages = [
+    { id: "a3", type: "assistant", finish: "error", cost: 0.001 },
+    { id: "u2", type: "user", time: { created: 5 } },
+    { id: "a2", type: "assistant", cost: 0.02, tokens: { output: 12 }, content: [{ type: "tool", name: "todowrite",
+      state: { status: "completed", input: { todos: [{ status: "in_progress", content: "Check Windows" }] } } }] },
+    { id: "a1", type: "assistant", cost: 0.01, time: { created: 2, firstToken: 3 }, tokens: { output: 8 } },
+    { id: "u1", type: "user", time: { created: 1 } },
+  ]
+  const resources: string[] = []
+  h.ctx.services.Server.Resource = (path: string, _version: number, options: { server: string }) => {
+    assert.equal(options.server, "remote")
+    resources.push(path)
+    if (path.startsWith("/api/worktree?")) return { status: "ready", generation: 1,
+      json: [{ directory: "d:\\WORK TREE\\" }, { directory: "D:/Other checkout" }],
+    }
+    if (path.startsWith("/api/vcs/status?")) return { status: "ready", generation: 1, json: { data: [
+      { file: "src/example.ts", status: "modified", additions: 7, deletions: 2 },
+    ] } }
+    const data = path.startsWith("/api/vcs/branch?") ? ["topic", "origin/main"]
+      : path.startsWith("/api/vcs") ? { branch: { current: "topic" } }
+      : path.startsWith("/api/experimental/usage/limits") ? { go: {
+        rolling: { percent: 92, resetsAt: 5000, limited: false },
+        weekly: { percent: 100, resetsAt: 6000, limited: true },
+      } } : messages
+    return { status: "ready", generation: 1, json: { data } }
+  }
+  setup(h.ctx)
+  await flush()
+
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: parent.id, directory: parent.directory })
+  const turnSelector = () => find(render(), (node) => node.kind === "segmented" && node.props?.items?.some((item: any) => item.id === "errors"))
+  turnSelector().props.onChange({ value: "errors" })
+  assert.deepEqual(walk(render()).filter((node) => node.kind === "collapsible" && node.props.key !== "git-branches").map((node) => node.props.key), ["u2"])
+  turnSelector().props.onChange({ value: "cost" })
+  const turn = find(render(), (node) => node.kind === "collapsible")
+  assert.ok(turn)
+  assert.ok(texts(turn).includes("$0.0300"))
+  assert.ok(texts(turn).includes("1ms"))
+  turn.props.onToggle({ open: true })
+  assert.equal(find(render(), (node) => node.kind === "collapsible").props.open, true)
+  const branches = () => find(render(), (node) => node.props?.key === "git-branches")
+  assert.ok(!resources.some((path) => path.startsWith("/api/vcs/branch?")))
+  assert.ok(!resources.some((path) => path.startsWith("/api/worktree?")))
+  assert.ok(!resources.some((path) => path.startsWith("/api/vcs/status?")))
+  branches().props.onToggle({ open: true })
+  assert.ok(texts(branches()).includes(vi["git.current"]))
+  assert.ok(resources.includes("/api/vcs/branch?location%5Bdirectory%5D=D%3A%2FWork%20tree"))
+  assert.ok(resources.includes("/api/worktree?projectID=project%2Bone"))
+  assert.ok(texts(branches()).includes("D:/Other checkout"))
+  const currentWorktree = find(branches(), (node) => node.props?.key === "d:/work tree")
+  assert.ok(texts(currentWorktree).includes("D:/Work tree"))
+  assert.equal(find(currentWorktree, (node) => node.kind === "badge").props.text, vi["git.currentWorktree"])
+  assert.ok(!texts(branches()).includes("d:\\WORK TREE\\"))
+  assert.ok(resources.includes("/api/vcs/status?location%5Bdirectory%5D=D%3A%2FWork%20tree"))
+  assert.ok(texts(branches()).includes("src/example.ts"))
+  assert.ok(texts(branches()).includes("+7 -2"))
+  const changedFile = find(branches(), (node) => node.kind === "row" && node.children?.some((child: any) => child?.text === "src/example.ts"))
+  assert.equal(find(changedFile, (node) => node.kind === "badge").props.text, vi["git.state.modified"])
+  find(branches(), (node) => node.props?.key === "git-branch-search").props.editor.SetText(" ORIGIN ")
+  assert.ok(texts(branches()).includes("origin/main"))
+  assert.ok(!texts(branches()).includes("topic"))
+
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "activity" })
+  const activity = render()
+  const parentRow = find(activity, (node) => node.props?.label === "Parent")
+  const childRow = find(activity, (node) => node.props?.label === "Child")
+  assert.ok(childRow.props.pl > parentRow.props.pl)
+  childRow.props.onPress({})
+  assert.deepEqual(h.state.tabs, [{ sessionId: "child", server: "remote", focus: true }])
+
+  const slot = contribution(h, "slot", (spec: any) => spec.id === "composer-workspace-progress")
+  const composer = renderSlot(h, slot, { sessionId: parent.id })
+  assert.ok(texts(composer).includes("topic · D:/Work tree"))
+  assert.ok(texts(composer).some((value: string) => value.includes("0/1") && value.includes("Check Windows")))
+  assert.ok(texts(composer).some((value: string) => value.includes(vi["quota.weekly"]) && value.includes("100%")))
+  assert.ok(resources.includes("/api/vcs?location%5Bdirectory%5D=D%3A%2FWork%20tree"))
+})
+
+test("project usage combines worktrees and opens a recent session on the selected server", async () => {
+  const date = { created: NOW, updated: NOW }
+  const h = harness([
+    makeSession({ id: "main", title: "Main", projectID: "p1", location: { directory: "D:/Main" }, time: date, cost: 2 }),
+    makeSession({ id: "worktree", title: "Worktree", projectID: "p1", location: { directory: "D:/Checkout" }, time: date, cost: 3 }),
+    makeSession({ id: "child", parentID: "main", projectID: "p1", time: date, cost: 30 }),
+  ])
+  h.ctx.services.Server.Resource = (path: string) => ({ status: "ready", generation: 1,
+    json: path === "/api/project" ? [{ id: "p1", name: "My project" }] : null,
+  })
+  setup(h.ctx)
+  await flush()
+
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "main", directory: "D:/Main" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  const project = () => find(render(), (node) => node.kind === "collapsible" && node.props.title === "My project")
+  assert.equal(project().props.badge, "$5.00")
+  project().props.onToggle({ open: true })
+  assert.ok(texts(project()).includes("Main"))
+  find(project(), (node) => node.props.key === "worktree").props.onPress({})
+  assert.deepEqual(h.state.tabs.at(-1), { sessionId: "worktree", server: h.state.server, focus: true })
+})
+
+test("copying a conversation follows cursors and leaves the clipboard intact on failure", async () => {
+  const h = harness([])
+  h.state.sessions.set("remote-session", { id: "remote-session", title: "Example", serverId: "remote", version: 1 })
+  setup(h.ctx)
+  await flush()
+  let fail = false
+  h.state.respond = (path: string, _method: string, _body: unknown, options: { server: string }) => {
+    assert.equal(options.server, "remote")
+    if (path.endsWith("order=asc")) return { ok: true, json: { data: [{ type: "user", text: "Show code" }], cursor: { next: "x+y" } } }
+    assert.ok(path.endsWith("cursor=x%2By"))
+    return fail ? { ok: false } : { ok: true, json: { data: [{ type: "assistant", content: [
+      { type: "reasoning", text: "private reasoning" }, { type: "text", text: "```js\n42\n```" },
+    ] }] } }
+  }
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const button = () => find(panel.spec.render(h.view, { sessionId: "remote-session" }),
+    (node) => node.kind === "button" && node.props.text === vi["export.copy"])
+  button().props.onPress({})
+  await flush()
+  assert.equal(h.state.clipboard, "# Example\n\n## Người dùng\n\nShow code\n\n## Trợ lý\n\n```js\n42\n```\n")
+  fail = true
+  h.state.clipboard = "unchanged"
+  button().props.onPress({})
+  await flush()
+  assert.equal(h.state.clipboard, "unchanged")
+  assert.equal(h.state.toastError, vi["export.failed"])
+})
+
+test("completed background sessions are counted once and cleared when opened", async () => {
+  const h = harness([makeSession({ cost: 7, tokens: { output: 42 }, time: { created: NOW, updated: NOW } })])
+  const current = { id: "front", title: "Front", serverId: "local", version: 1 }
+  const background = { id: "back", title: "Back", serverId: "local", version: 1 }
+  h.state.routed = current
+  h.state.sessions.set(current.id, current)
+  h.state.sessions.set(background.id, background)
+  setup(h.ctx)
+  await flush()
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "front", directory: "D:/" })
+  const success = (id: string) => h.eventSignals.get("session.execution.succeeded").Fire({ serverId: "local", data: { sessionID: id } })
+  const tabs = () => find(render(), (node) => node.kind === "tabs")
+  const shortcut = contribution(h, "slot", (spec: any) => spec.id === "workbench-usage-shortcut")
+  assert.equal(shortcut.spec.at, "titlebar.end")
+  const quick = contribution(h, "popover", (spec: any) => spec.id === "quick-overview")
+  const quickView = () => quick.spec.render(h.view, {})
+  const trigger = () => find(renderSlot(h, shortcut, {}), (node) => node.props?.key === "workbench-quick-overview-anchor")
+  const openTab = (label: string) => find(quickView(), (node) => node.kind === "button" && node.props.text === label).props.onPress({})
+  trigger().props.onPress({})
+  assert.deepEqual(h.state.popovers.at(-1), {
+    id: "quick-overview", anchorKey: "workbench-quick-overview-anchor", triggerKey: "workbench-quick-overview-anchor",
+    side: "bottom", align: "end", gap: 6,
+  })
+  assert.ok(texts(quickView()).includes(vi["quick.title"]))
+  assert.ok(texts(quickView()).includes("$7.00"))
+  assert.ok(texts(quickView()).includes("42"))
+  openTab(vi["tab.overview"])
+  assert.equal(h.state.popoverClosed, 1)
+  assert.equal(tabs().props.value, "overview")
+  assert.equal(h.state.badges.at(-1), 0)
+  success(current.id)
+  success(background.id)
+  success(background.id)
+  assert.equal(h.state.badges.at(-1), 1)
+  assert.ok(JSON.stringify(tabs().props).includes(vi["tab.activityShort"] + " (1)"))
+  const badge = trigger()
+  assert.equal(badge.props.text, "1")
+  badge.props.onPress({})
+  assert.ok(texts(quickView()).includes(vi["activity.completed"]))
+  openTab(vi["tab.activityShort"])
+  assert.equal(h.state.popoverClosed, 2)
+  assert.deepEqual(h.state.layout.at(-1), ["panel", "usage"])
+  assert.ok(texts(render()).includes(vi["activity.completed"]))
+  find(render(), (node) => node.props?.label === "Back").props.onPress({})
+  assert.equal(h.state.tabs.at(-1).sessionId, "back")
+  h.state.routed = background
+  h.state.routedChanged.Fire(background)
+  assert.equal(h.state.badges.at(-1), 0)
+  assert.ok(!texts(render()).includes(vi["activity.completed"]))
+  assert.equal(trigger().kind, "iconButton")
+})
+
+test("session outline follows the timeline and jumps to the prompt on the right server", async () => {
+  const h = harness([])
+  const session = { id: "shared", title: "Remote session", serverId: "remote", version: 1 }
+  h.state.sessions.set(session.id, session)
+  h.state.routed = session
+  h.state.turns = [
+    { id: "t1", role: "user", messageId: "p1", text: "First\nquestion" },
+    { id: "t2", role: "assistant", messageId: "a1", text: "First answer" },
+    { id: "t3", role: "user", messageId: "p2", text: "Second question" },
+  ]
+  const jumps: unknown[] = []
+  let anchor = "a1"
+  let canJump = true
+  Object.assign(h.ctx.services.Timeline, {
+    ActiveMessage: () => anchor,
+    ActiveMessageChanged: makeSignal(),
+    Changed: makeSignal(),
+    ScrollToMessage: (...args: unknown[]) => { jumps.push(args); return canJump },
+  })
+  h.ctx.services.Server.Resource = () => ({ status: "ready", generation: 1, json: { data: [
+    { id: "a1", type: "assistant" }, { id: "p1", type: "user" },
+  ] } })
+  setup(h.ctx)
+  await flush()
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: session.id })
+  const outline = () => find(render(), (node) => node.props?.key === "session-outline")
+  assert.equal(outline().props.badge, "2")
+  outline().props.onToggle({ open: true })
+  const first = find(outline(), (node) => node.props?.key === "p1")
+  assert.equal(first.props.label, "Lời nhắn đang xem · First question")
+  const search = () => find(outline(), (node) => node.kind === "field")
+  search().props.editor.SetText("  FIRST    ANSWER  ")
+  assert.equal(outline().props.badge, "1")
+  assert.equal(search().props.focusDown, "a1")
+  assert.ok(!find(outline(), (node) => node.props?.key === "p1"))
+  search().props.onSubmit({})
+  assert.deepEqual(jumps.pop(), ["shared", "a1", { highlight: true }])
+  find(outline(), (node) => node.props?.key === "a1").props.onPress({})
+  assert.deepEqual(jumps.pop(), ["shared", "a1", { highlight: true }])
+  search().props.editor.SetText("no such message")
+  assert.ok(texts(outline()).includes(vi["outline.noResults"]))
+  search().props.onSubmit({})
+  assert.equal(jumps.length, 0)
+  search().props.editor.SetText("")
+  assert.equal(outline().props.badge, "2")
+  const second = find(outline(), (node) => node.props?.key === "p2")
+  second.props.onPress({})
+  assert.deepEqual(jumps, [["shared", "p2", { highlight: true }]])
+  anchor = "p2"
+  h.ctx.services.Timeline.ActiveMessageChanged.Fire(anchor)
+  assert.match(find(outline(), (node) => node.props?.key === "p2").props.label, /đang xem/)
+  canJump = false
+  find(render(), (node) => node.props?.text === vi["outline.jump"]).props.onPress({})
+  assert.deepEqual(jumps.at(-1), ["shared", "p1", { highlight: true }])
+  assert.equal(h.state.toastError, vi["outline.jumpFailed"])
+  search().props.editor.SetText("First")
+  const editor = search().props.editor
+  h.state.routed = { ...session, serverId: "other" }
+  h.state.routedChanged.Fire(h.state.routed)
+  assert.equal(editor.Text(), "")
+  second.props.onPress({})
+  assert.equal(jumps.length, 2)
+})
+
+test("history search loads older sessions on demand and opens the matching message", async () => {
+  const first = Array.from({ length: 10 }, (_, index) => makeSession({ id: `s${index}`, title: `Session ${index}`, time: { created: NOW, updated: NOW } }))
+  const h = harness([...first, makeSession({ id: "match", title: "Other session", time: { created: NOW - 1, updated: NOW - 1 } })])
+  const server = h.state.server
+  h.state.routed = { id: "current", serverId: server }
+  setup(h.ctx)
+  await flush()
+  const searched: string[] = []
+  h.state.respond = (path: string, _method: string, _body: unknown, options: { server: string }) => {
+    assert.equal(options.server, server)
+    const id = path.split("/")[3]
+    searched.push(id)
+    if (id === "match" && path.endsWith("order=asc")) return { ok: true, json: {
+      data: Array.from({ length: 5 }, (_, index) => ({ id: `match-${index}`, type: "user", text: `Needle ${index}` })),
+      cursor: { next: "more-matches" },
+    } }
+    const data = id === "match" ? [{ id: "message-42", type: "assistant", content: [{ type: "tool", name: "shell",
+      state: { status: "completed", input: { command: "rg needle" } } }] }]
+      : id === "s0" ? [{ id: "first-hit", type: "user", text: "First needle" }] : []
+    return { ok: true, json: { data } }
+  }
+  const jumps: unknown[] = []
+  h.ctx.services.Tabs.Open = (spec: unknown) => { h.state.tabs.push(spec); return "tab-id" }
+  h.ctx.services.Timeline.ScrollToMessage = (...args: unknown[]) => { jumps.push(args); return true }
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "current" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  find(render(), (node) => node.props?.key === "history-search").props.editor.SetText("needle")
+  find(render(), (node) => node.props?.text === vi["history.run"]).props.onPress({})
+  for (let i = 0; i < 10; i++) await flush()
+  assert.deepEqual(searched, first.map((session) => session.id))
+  const commandResult = (root: unknown) => find(root, (node) => node.props?.label === "Other session · rg needle")
+  assert.ok(!commandResult(render()))
+  find(render(), (node) => node.props?.text === vi["history.more"]).props.onPress({})
+  await flush()
+  assert.equal(searched.at(-1), "match")
+  const firstHit = find(render(), (node) => node.props?.label === "Session 0 · First needle")
+  assert.ok(firstHit)
+  assert.equal(firstHit.props.role, "button")
+  assert.equal(firstHit.props.focusable, true)
+  assert.ok(texts(firstHit).includes("Session 0") && texts(firstHit).includes("First needle"))
+  assert.ok(!find(render(), (node) => node.props?.text === vi["history.more"]))
+  assert.ok(!commandResult(render()))
+  assert.equal(searched.filter((id) => id === "match").length, 1)
+  const matches = () => find(render(), (node) => node.props?.key === "match")
+  find(matches(), (node) => node.props?.text === vi["history.moreMatches"]).props.onPress({})
+  await flush()
+  assert.equal(searched.filter((id) => id === "match").length, 2)
+  const needleHit = find(matches(), (node) => node.props?.label === "Other session · Needle 0")
+  assert.ok(needleHit)
+  assert.ok(texts(needleHit).includes("Other session") && texts(needleHit).includes("Needle 0"))
+  assert.ok(!find(matches(), (node) => node.props?.text === vi["history.moreMatches"]))
+  const commandHit = commandResult(render())
+  assert.ok(commandHit)
+  assert.ok(texts(commandHit).some((text: string) => text.includes(vi["history.command"]) && text.includes("rg needle")))
+  commandHit.props.onPress({})
+  assert.deepEqual(h.state.tabs.at(-1), { sessionId: "match", server, focus: true })
+  assert.deepEqual(jumps, [])
+  h.state.routed = { id: "match", serverId: server }
+  h.state.routedChanged.Fire(h.state.routed)
+  assert.deepEqual(jumps, [["match", "message-42", { highlight: true }]])
+})
+
+test("full conversation search finds text beyond the timeline summary and jumps to the matching message", async () => {
+  const h = harness([])
+  const session = { id: "search-session", title: "Search", serverId: "remote", version: 1 }
+  h.state.sessions.set(session.id, session)
+  h.state.routed = session
+  h.state.turns = [{ id: "t1", role: "user", messageId: "p1", text: "Short summary" }]
+  const jumps: unknown[] = []
+  h.ctx.services.Timeline.ActiveMessage = () => null
+  h.ctx.services.Timeline.ScrollToMessage = (...args: unknown[]) => { jumps.push(args); return true }
+  setup(h.ctx)
+  await flush()
+  const pages: string[] = []
+  let finishPage: ((value: any) => void) | undefined
+  let pause = false
+  h.state.respond = (path: string, _method: string, _body: unknown, options: { server: string }) => {
+    assert.equal(options.server, "remote")
+    pages.push(path)
+    if (pause) return new Promise((resolve) => { finishPage = resolve })
+    if (path.endsWith("order=asc")) return { ok: true, json: { data: [{ id: "p1", type: "user", text: "Short summary" }], cursor: { next: "p+2" } } }
+    assert.ok(path.endsWith("cursor=p%2B2"))
+    return { ok: true, json: { data: [{ id: "old-answer", type: "assistant", content: [
+      { type: "text", text: "```js\nconst result = 'deep match'\n```" },
+      { type: "reasoning", text: "unexposed reasoning" },
+      { type: "tool", name: "shell", state: { status: "completed", input: { command: "node check.js" },
+        content: [{ type: "text", text: "Report: orange zebra" }] } },
+    ] }] } }
+  }
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const outline = () => find(panel.spec.render(h.view, { sessionId: session.id }), (node) => node.props?.key === "session-outline")
+  outline().props.onToggle({ open: true })
+  const search = () => find(outline(), (node) => node.kind === "field")
+  const run = () => find(outline(), (node) => node.props?.text === vi["outline.fullSearch"]).props.onPress({})
+  search().props.editor.SetText("DEEP MATCH")
+  assert.ok(texts(outline()).includes(vi["outline.noResults"]))
+  run()
+  await flush()
+  assert.equal(pages.length, 2)
+  const hit = find(outline(), (node) => node.props?.key === "old-answer")
+  assert.ok(texts(hit).some((text: string) => text.includes("deep match")))
+  hit.props.onPress({})
+  assert.deepEqual(jumps, [[session.id, "old-answer", { highlight: true }]])
+  search().props.editor.SetText("orange zebra")
+  run()
+  await flush()
+  const output = find(outline(), (node) => node.props?.key === "old-answer")
+  assert.ok(texts(output).includes(vi["history.output"]))
+  output.props.onPress({})
+  assert.deepEqual(jumps.at(-1), [session.id, "old-answer", { highlight: true }])
+  search().props.editor.SetText("unexposed reasoning")
+  run()
+  await flush()
+  assert.ok(texts(outline()).includes(vi["outline.noFullResults"]))
+
+  pause = true
+  search().props.editor.SetText("deep match")
+  run()
+  await flush()
+  search().props.editor.SetText("Short summary")
+  finishPage?.({ ok: true, json: { data: [], cursor: { next: "late-page" } } })
+  await flush()
+  assert.equal(pages.length, 7)
+  assert.ok(find(outline(), (node) => node.props?.key === "p1"))
+  assert.ok(!find(outline(), (node) => node.props?.key === "old-answer"))
+})
+
 test("activity shows the latest 20 execution failures and opens the affected session on its server", async () => {
   const h = harness([])
   setup(h.ctx)
@@ -513,20 +903,35 @@ test("settings JSON round-trips and invalid input does not overwrite settings", 
   await flush()
   const page = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
   const press = (key: string) => find(page.spec.render(h.view, {}), (node) => node.kind === "button" && node.props.text === vi[key]).props.onPress({})
+  const densityControl = () => find(page.spec.render(h.view, {}), (node) => node.kind === "segmented")
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  assert.equal(panel.spec.render(h.view, { sessionId: "none" }).props.pad, 14)
+  densityControl().props.onChange({ value: "compact" })
+  assert.equal(h.stores.density.Get(), "compact")
+  assert.equal(panel.spec.render(h.view, { sessionId: "none" }).props.pad, 10)
   h.stores.beamSpeed.Set(135)
   await press("settings.export")
   const exported = JSON.parse(h.state.clipboard)
   assert.equal(exported.beamSpeed, 135)
+  assert.equal(exported.density, "compact")
   assert.ok(!("failures" in exported))
   h.stores.beamSpeed.Set(100)
+  densityControl().props.onChange({ value: "comfortable" })
+  assert.equal(panel.spec.render(h.view, { sessionId: "none" }).props.pad, 14)
   h.state.confirm = true
   h.state.prompt = JSON.stringify({ ...exported, beamSpeed: 999 })
   await press("settings.import")
   assert.equal(h.stores.beamSpeed.Get(), 100)
   assert.equal(h.state.toastError, vi["settings.importError"])
+  h.state.prompt = JSON.stringify({ ...exported, density: "tiny" })
+  await press("settings.import")
+  assert.equal(h.state.toastError, vi["settings.importError"])
+  assert.equal(h.stores.density.Get(), "comfortable")
   h.state.prompt = JSON.stringify(exported)
   await press("settings.import")
   assert.equal(h.stores.beamSpeed.Get(), 135)
+  assert.equal(h.stores.density.Get(), "compact")
+  assert.equal(panel.spec.render(h.view, { sessionId: "none" }).props.pad, 10)
 })
 
 test("overview displays real Go allowance windows when returned by the server", async () => {
@@ -1374,7 +1779,7 @@ test("working frame beam follows the routed session and its settings", async () 
   const page = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
   assert.deepEqual(
     page.spec.entries.map((entry: any) => entry.id),
-    ["pill", "footer", "speed", "beam", "beamTarget", "beamPalette", "beamSpeed", "beamThickness", "beamPreview"],
+    ["pill", "footer", "speed", "density", "beam", "beamTarget", "beamPalette", "beamSpeed", "beamThickness", "beamPreview"],
   )
   const control = (id: string) => {
     const found = walk(page.spec.render(h.view, {})).find((node) => node.kind === "settingsRow" && node.props.id === id)
