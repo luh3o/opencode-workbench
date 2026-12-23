@@ -1,6 +1,6 @@
 import { DAY_MS } from "./workbench.ts"
 import type { Workbench, ActivitySession } from "./workbench.ts"
-import { dayIndex, dayLabel, summarize, toUsage, totalTokens } from "./stats.ts"
+import { cacheHitRate, dayIndex, dayLabel, summarize, toUsage, totalTokens } from "./stats.ts"
 import type { RawSession, Summary, Usage } from "./stats.ts"
 
 export type OverviewState = { status: "idle" | "loading" | "ready" | "error"; sessions: RawSession[]; error: string; loadedAt: number }
@@ -17,11 +17,13 @@ export function createOverview(wb: Workbench, hooks: { syncSpeed?: (force: boole
     status: "idle" | "loading" | "ready" | "error"
     labels: string[]
     values: number[]
+    tokens: number[]
+    cache: number[]
     history: boolean
     today: { cost: number; tokens: number; sessions: number; usage: Usage; models: TodayModel[] } | null
     loadedAt: number
   }
-  const emptyDailyCosts: DailyCostState = { key: "", status: "idle", labels: [], values: [], history: false, today: null, loadedAt: 0 }
+  const emptyDailyCosts: DailyCostState = { key: "", status: "idle", labels: [], values: [], tokens: [], cache: [], history: false, today: null, loadedAt: 0 }
   let dailyCosts = emptyDailyCosts
   let dailyCostRequest = 0
   type OverviewChange = "changed" | "created" | "deleted"
@@ -295,6 +297,17 @@ export function createOverview(wb: Workbench, hooks: { syncSpeed?: (force: boole
           : sameKey && previous.history && previous.values.length >= 14
             ? [...previous.values.slice(0, 13), results[0]!.cost]
             : [results[0]!.cost]
+        const usages = results.map((r) => toUsage(r!.tokens))
+        const lastDayUsage = usages[usages.length - 1]
+        const lastDayTokens = totalTokens(lastDayUsage)
+        const lastDayCache = cacheHitRate(lastDayUsage) * 100
+        const tail = (prev: number[], all: number[], today: number) => refetchAll
+          ? all
+          : sameKey && previous.history && prev.length >= 14
+            ? [...prev.slice(0, 13), today]
+            : [today]
+        const tokenValues = tail(previous.tokens, usages.map(totalTokens), lastDayTokens)
+        const cacheValues = tail(previous.cache, usages.map((u) => cacheHitRate(u) * 100), lastDayCache)
         const last = results[results.length - 1]!
         const todayUsage = toUsage(last.tokens)
         const todayModels: TodayModel[] = (Array.isArray(last.models) ? last.models : []).map((m: any) => ({
@@ -309,6 +322,8 @@ export function createOverview(wb: Workbench, hooks: { syncSpeed?: (force: boole
           status: "ready",
           labels: allDays.map(dayLabel),
           values,
+          tokens: tokenValues,
+          cache: cacheValues,
           history: refetchAll || (sameKey && previous.history),
           today: { cost: last.cost, tokens: totalTokens(todayUsage), sessions: Number(last.sessions) || 0, usage: todayUsage, models: todayModels },
           loadedAt: System.Now(),
@@ -332,6 +347,7 @@ export function createOverview(wb: Workbench, hooks: { syncSpeed?: (force: boole
     void loadDailyCosts(false, true)
   }
 
+  let todayCache: { overview: OverviewState; day: number; value: { cost: number; tokens: number; sessions: number } | null } | null = null
   function todaySummary(): { cost: number; tokens: number; sessions: number } | null {
     const daily = liveDailyCosts()
     if (daily && daily.today) {
@@ -341,19 +357,48 @@ export function createOverview(wb: Workbench, hooks: { syncSpeed?: (force: boole
     if (!overview.loadedAt) return null
     const now = System.Now()
     const today = dayIndex(now, System.UtcOffset(now))
+    if (todayCache && todayCache.overview === overview && todayCache.day === today) return todayCache.value
     const sessions = overview.sessions.filter((s) => {
       if (s.parentID) return false
       const at = s.time && (s.time.updated || s.time.created)
       return !!at && dayIndex(at, System.UtcOffset(at)) === today
     })
-    if (sessions.length === 0) return null
-    const t = summarize(sessions, { range: "all", now, utcOffset: (at) => System.UtcOffset(at), recentLimit: 0 })
-    return { cost: t.cost, tokens: totalTokens(t.usage), sessions: t.count }
+    const value = sessions.length === 0 ? null : (() => {
+      const t = summarize(sessions, { range: "all", now, utcOffset: (at) => System.UtcOffset(at), recentLimit: 0 })
+      return { cost: t.cost, tokens: totalTokens(t.usage), sessions: t.count }
+    })()
+    todayCache = { overview, day: today, value }
+    return value
   }
+  let monthCache: { overview: OverviewState; month: number; value: { cost: number; tokens: number; sessions: number } | null } | null = null
+  function localMonth(at: number, offset: number): number {
+    const d = new Date(at + offset * 1000)
+    return d.getUTCFullYear() * 12 + d.getUTCMonth()
+  }
+  /** Cost and tokens of root sessions whose last activity falls in the current local calendar month. */
+  function monthSummary(): { cost: number; tokens: number; sessions: number } | null {
+    const overview = currentOverview()
+    if (!overview.loadedAt) return null
+    const now = System.Now()
+    const month = localMonth(now, System.UtcOffset(now))
+    if (monthCache && monthCache.overview === overview && monthCache.month === month) return monthCache.value
+    const sessions = overview.sessions.filter((s) => {
+      if (s.parentID) return false
+      const at = s.time && (s.time.updated || s.time.created)
+      return !!at && localMonth(at, System.UtcOffset(at)) === month
+    })
+    const value = sessions.length === 0 ? null : (() => {
+      const t = summarize(sessions, { range: "all", now, utcOffset: (at) => System.UtcOffset(at), recentLimit: 0 })
+      return { cost: t.cost, tokens: totalTokens(t.usage), sessions: t.count }
+    })()
+    monthCache = { overview, month, value }
+    return value
+  }
+
   const noteDeleted = (server: string | null, id: string) => { overviewReads.get(server)?.deleted.add(id) }
   return {
     overviews, currentOverview, loadOverview, syncOverviewServer, buildSummary,
-    todaySummary, liveDailyCosts, getDailyCosts: () => dailyCosts, ensureDailyHistory,
+    todaySummary, monthSummary, liveDailyCosts, getDailyCosts: () => dailyCosts, ensureDailyHistory,
     onActivity, noteDeleted, unreadCompletions, syncUnreadBadge, activityEvents,
   }
 }

@@ -1,8 +1,11 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {
+  budgetState,
   cacheHitRate,
   contextUsed,
+  summaryCsv,
+  summaryMarkdown,
   dailyCost,
   dayIndex,
   dayLabel,
@@ -398,4 +401,41 @@ test("speed formatters and tone thresholds", () => {
   assert.equal(fmtDuration(80000), "1m 20s")
   assert.equal(fmtDuration(3725000), "1h 02m")
   assert.equal(fmtDuration(null), "0s")
+})
+
+test("budget thresholds and exported reports", () => {
+  assert.equal(budgetState(5, 0), null, "0 turns the budget off")
+  assert.equal(budgetState(5, -1), null)
+  assert.equal(budgetState(Number.NaN, 10)?.level, "ok")
+  assert.equal(budgetState(7.99, 10)?.level, "ok")
+  assert.equal(budgetState(8, 10)?.level, "warn")
+  assert.equal(budgetState(12, 10)?.level, "over")
+
+  const resolveModel = (_providerId: string, modelId: string) => (modelId === "m1" ? "Model One" : "Model Two")
+  const summary = summarize(sessions, { range: "all", now: NOW, utcOffset: () => 0, resolveModel, recentLimit: 0 })
+  const csv = summaryCsv(summary)
+  assert.match(csv, /^section,key,sessions,cost_usd,tokens,cache_hit_percent\n/)
+  assert.match(csv, /^total,,2,12,1030,/m)
+  assert.match(csv, /^model,Model One,1,2,1010,/m)
+  assert.match(csv, /^day,\d\d\/\d\d,,2,,/m, "14-day cost rows are exported")
+  assert.ok(csv.endsWith("\n"), "trailing newline")
+  assert.equal(csv.trim().split("\n").length, csv.split("\n").length - 1, "no blank rows")
+
+  const labels = {
+    title: "Báo cáo", generated: "Tạo lúc", total: "Tổng", sessions: "Phiên", cost: "Chi phí", tokens: "Token",
+    cache: "Cache", byModel: "Theo model", byProvider: "Theo nhà cung cấp", byAgent: "Theo tác nhân",
+    byProject: "Theo dự án", daily: "14 ngày", day: "Ngày", name: "Tên",
+  }
+  const md = summaryMarkdown(summary, labels, "Tất cả", "19/12 12:00")
+  assert.match(md, /^# Báo cáo\n/)
+  assert.match(md, /Tất cả · Tạo lúc: 19\/12 12:00/)
+  assert.match(md, /- Phiên: 2/)
+  assert.match(md, /## Theo model/)
+  assert.match(md, /\| Model One \| 1 \| \$2\.00 \| 1\.01K \|/)
+  assert.match(md, /## 14 ngày/)
+  // Pipes in names cannot break table cells.
+  const tricky = summarize([{ ...sessions[0], title: "a|b", model: { providerID: "p", id: "m|x" } }], {
+    range: "all", now: NOW, utcOffset: () => 0, recentLimit: 0, resolveModel: () => "a|b",
+  })
+  assert.match(summaryMarkdown(tricky, labels, "x", "y"), /a\\\|b/)
 })

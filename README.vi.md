@@ -24,6 +24,18 @@
 
 *Bảng tổng hợp trên OpenCode Desktop. Số tiền cụ thể đã được che trong các ảnh.*
 
+## Tính năng mới
+
+- **Ngân sách chi phí:** đặt ngân sách ngày hoặc tháng bằng USD (0 là tắt); chip vàng hiện ở 80% và chip đỏ ở 100% gần ô nhập.
+- **Chế độ nhẹ:** tắt viền sáng động và giảm cỡ ảnh nền; hiệu ứng cũng tự dừng khi cửa sổ bị ẩn.
+- **Báo khi phiên nền xong:** nhận thông báo hệ thống khi một phiên bạn không đang mở chạy xong.
+- **Xuất báo cáo:** xuất khung Tổng quan hiện tại dạng CSV hoặc Markdown.
+- **Biểu đồ phong phú hơn:** đổi biểu đồ 14 ngày giữa chi phí và token, so sánh 7 ngày qua với 7 ngày trước.
+- **Tìm kiếm dễ hơn:** dừng tìm giữa chừng, xem tiến độ và số kết quả của từng phiên.
+- **Git tiện hơn:** sao chép tên nhánh hoặc đường dẫn worktree, mở phiên nháp trong bất kỳ worktree nào.
+- **Giao diện dòng lệnh đầy đủ hơn:** chi phí hôm nay, chi tiết token và các phiên đang chạy hoặc chờ.
+- **Cài đặt gọn hơn:** chia nhóm theo mục đích, nút mở bảng thống kê ở đầu trang và hỏi xác nhận trước khi khôi phục mặc định.
+
 ## Cài đặt trên Windows
 
 Bạn cần Git, PowerShell và OpenCode. Để dùng các tính năng Desktop, hãy dùng bản hỗ trợ API plugin giao diện thử nghiệm 1.22.
@@ -48,17 +60,18 @@ Nếu nâng cấp từ bản Workbench đầu tiên, hãy chọn **Sao chép cà
 
 ## Cách dùng
 
-- **Cài đặt trên Desktop.** Bấm biểu tượng thanh trượt ở góc trên bên phải để mở cài đặt Workbench, chia thành **Giao diện & bảng**, **Hiệu ứng** và **Khác**. Nhóm giao diện có **Mật độ bảng** (Thoáng hoặc Gọn), **Thẻ tóm tắt** (thẻ “Hôm nay” ở thanh bên) và **Ảnh nền**.
+- **Cài đặt trên Desktop.** Bấm biểu tượng thanh trượt ở góc trên bên phải để mở cài đặt Workbench, chia thành **Giao diện & bảng** (mật độ bảng, thẻ tóm tắt, ảnh nền và độ mờ), **Thanh nhập & hội thoại** (vòng ngữ cảnh, thống kê dưới tin nhắn, tốc độ), **Hiệu năng & cảnh báo** (chế độ nhẹ, thông báo, ngân sách ngày/tháng) và **Hiệu ứng viền sáng**. Nút trên đầu trang mở thẳng bảng thống kê, còn **Khôi phục mặc định** hỏi xác nhận trước khi đổi.
 - **Chủ đề.** Chọn một trong sáu chủ đề Workbench trong **Cài đặt › Giao diện**: Ocean, Sunset, Midnight, Matcha, Rose và Lavender (mỗi chủ đề có bản sáng và tối).
 - **Ảnh nền.** Trong **Cài đặt Workbench → Giao diện & bảng**, bấm **Chọn ảnh…** để mở hộp thoại chọn tệp của hệ điều hành (PNG, JPG, WebP, GIF, BMP, SVG). OpenCode chỉ cho plugin đọc tệp nằm trong thư mục làm việc đang mở, nên ảnh cần nằm trong thư mục dự án; khi đó ảnh được chép vào thư mục dữ liệu của plugin (tối đa khoảng 3 MB) và vẫn còn sau khi khởi động lại, còn cài đặt chỉ giữ một tham chiếu ngắn; khi xuất cài đặt, ảnh được nhúng dạng data URL. Ảnh ngoài thư mục làm việc sẽ báo lỗi rõ ràng — hãy chép ảnh vào thư mục dự án hoặc dùng nút **Dán URL…** cho URL `http(s)`, data URL `data:image/...` hay đường dẫn tương đối (ví dụ `assets/bg.jpg`). Ảnh phủ toàn cửa sổ, chỉnh **Độ mờ ảnh nền** 5–80% (mặc định 15%) và bấm **Xóa ảnh** để tắt.
 - **Xem nhanh.** Bấm nút Workbench trên thanh tiêu đề để xem nhanh chi phí, token, số phiên và số tác vụ đang chạy hoặc chờ phản hồi trong khoảng đã chọn. Huy hiệu ứng dụng đếm các phiên chạy nền đã xong khi bạn vắng mặt cho tới khi bạn mở chúng.
+- **Nhẹ hơn & cảnh báo.** Trong cài đặt Workbench, **Chế độ nhẹ** tắt viền sáng động và giảm cỡ ảnh nền để tiết kiệm bộ nhớ; viền sáng cũng tự dừng khi cửa sổ bị ẩn. **Báo khi phiên nền xong** hiện thông báo hệ thống cho phiên bạn không đang mở. Đặt **ngân sách ngày** hoặc **tháng** (USD, 0 là tắt) để thấy chip vàng ở 80% và chip đỏ ở 100% gần ô nhập.
 - **Bảng tổng hợp trên Desktop.** Gõ `/workbench` trong ô nhập hoặc chọn **Workbench: Mở bảng thống kê** trong bảng lệnh. Bảng có ba thẻ **Phiên**, **Tổng quan** và **Hoạt động**.
-- **Tổng quan.** Lọc theo Hôm nay, 7 ngày, 30 ngày hoặc tất cả, xem tổng số, ô **Hôm nay**, biểu đồ chi phí 14 ngày, mức sử dụng theo dự án, theo nhà cung cấp và theo tác nhân. Chi phí hôm nay, thẻ “Hôm nay” và biểu đồ lấy từ thống kê theo từng bước của OpenCode, nên phiên kéo dài nhiều ngày được tính đúng vào ngày từng bước phát sinh. Mở một dự án để xem mức sử dụng và chuyển đến phiên gần đây. Tìm trong các phiên gần đây, kể cả lệnh và kết quả terminal, tải thêm phiên và thêm kết quả khi cần.
+- **Tổng quan.** Lọc theo Hôm nay, 7 ngày, 30 ngày hoặc tất cả, xem tổng số, ô **Hôm nay**, biểu đồ chi phí 14 ngày, mức sử dụng theo dự án, theo nhà cung cấp và theo tác nhân. Chi phí hôm nay, thẻ “Hôm nay” và biểu đồ lấy từ thống kê theo từng bước của OpenCode, nên phiên kéo dài nhiều ngày được tính đúng vào ngày từng bước phát sinh. Mở một dự án để xem mức sử dụng và chuyển đến phiên gần đây. Tìm trong các phiên gần đây, kể cả lệnh và kết quả terminal, tải thêm phiên và thêm kết quả khi cần, có nút **Dừng tìm**, tiến độ và số kết quả. Đổi biểu đồ 14 ngày giữa chi phí và token, so sánh 7 ngày qua với 7 ngày trước, và xuất khung đang xem dạng **CSV** hoặc **Markdown**.
 - **Hoạt động.** Xem phiên đang chạy và phiên con, phiên chờ cấp quyền hoặc chờ trả lời, phiên chạy nền vừa hoàn tất và các lỗi gần đây.
-- **Chi tiết phiên.** Mở mục lục để nhảy tới lời nhắn, tìm trong mục lục hoặc tìm toàn văn cuộc trò chuyện. Sắp xếp các lượt gần đây theo chi phí, lọc theo model, khoảng thời gian hoặc lượt lỗi, hay sao chép cuộc trò chuyện dạng Markdown. Mở **Nhánh Git** để xem nhánh hiện tại, lọc nhánh, liệt kê worktree của dự án, xem các thay đổi trong thư mục làm việc và bấm một tệp để xem diff chỉ đọc. Gần ô nhập có thư mục làm việc, nhánh Git, tiến độ danh sách việc (ẩn khi xong hết) và cảnh báo hạn mức OpenCode Go khi có dữ liệu.
-- **Viền sáng trên Desktop.** Trong cài đặt Workbench, mở **Hiệu ứng** để chọn vùng đặt viền, bảng màu (Gemini, Cực quang, Nhiều màu, Neon, Pastel, Than hồng, Băng), kiểu viền (Chạy vòng hoặc Nhịp thở), tốc độ và độ dày. Bật **Xem thử** để xem hiệu ứng.
+- **Chi tiết phiên.** Mở mục lục để nhảy tới lời nhắn, tìm trong mục lục hoặc tìm toàn văn cuộc trò chuyện. Sắp xếp các lượt gần đây theo chi phí, lọc theo model, khoảng thời gian hoặc lượt lỗi, hay sao chép cuộc trò chuyện dạng Markdown. Mở **Nhánh Git** để xem nhánh hiện tại, lọc nhánh, sao chép tên nhánh, liệt kê worktree của dự án với nút **Sao chép** và **Mở phiên nháp**, xem các thay đổi trong thư mục làm việc và bấm một tệp để xem diff chỉ đọc. Gần ô nhập có thư mục làm việc, nhánh Git, tiến độ danh sách việc (ẩn khi xong hết) và cảnh báo hạn mức OpenCode Go khi có dữ liệu.
+- **Viền sáng trên Desktop.** Trong cài đặt Workbench, mở **Hiệu ứng viền sáng** để chọn vùng đặt viền, bảng màu (Gemini, Cực quang, Nhiều màu, Neon, Pastel, Than hồng, Băng), kiểu viền (Chạy vòng hoặc Nhịp thở), tốc độ và độ dày. Bật **Xem thử** để xem hiệu ứng.
 - **Tin nhắn & tổng quan.** Dưới mỗi tin nhắn là các chip màu cho token vào/ra, suy luận, cache, chi phí và số bước. Đầu phiên giữ nguyên của OpenCode nên nút xem ngữ cảnh mặc định không bị thay đổi. Tổng quan có thêm vòng tròn tỉ lệ cache và tô màu cho ô cache.
-- **Giao diện dòng lệnh.** Gõ `/workbench` hoặc `/usage` để mở bảng thống kê.
+- **Giao diện dòng lệnh.** Gõ `/workbench` hoặc `/usage` để mở bảng thống kê. Trang này có thêm chi phí hôm nay, chi tiết token (vào, ra, suy luận, cache đọc và ghi) và danh sách phiên đang chạy hoặc chờ bạn.
 
 Vòng ngữ cảnh trên Desktop có màu xanh lá khi dùng dưới 50%, cam từ 50% và đỏ từ 90%. Tốc độ có màu cam dưới 25 tok/s, theo màu chữ giao diện từ 25 đến dưới 60 tok/s và xanh lá từ 60 tok/s. Tốc độ là ước tính từ dữ liệu các tin nhắn gần đây và chỉ hiện khi có dữ liệu. Viền sáng chỉ có trên Desktop và tuân theo cài đặt giảm chuyển động.
 

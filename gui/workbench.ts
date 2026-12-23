@@ -34,6 +34,13 @@ export const BG_OPACITY_MAX = 80
 export const BG_DEFAULT_OPACITY = 15
 export const BG_IMAGE_MAX = 4000000
 const BEAM_PREVIEW_SECONDS = 120
+const BG_MAX_SIZE = 2560
+const BG_MAX_SIZE_LIGHT = 1280
+
+/** Largest decoded edge for a background image; light mode trades sharpness for memory. */
+export function bgImageMaxSize(light: boolean): number {
+  return light ? BG_MAX_SIZE_LIGHT : BG_MAX_SIZE
+}
 
 export const activityKey = (s: Pick<Session, "serverId" | "id">) => JSON.stringify([s.serverId, s.id])
 
@@ -98,6 +105,10 @@ export function createWorkbench(ctx: WindowContext) {
   const beamTarget = Store.Value<string>("beamTarget", BEAM_DEFAULT_TARGET)
   const beamStyle = Store.Value<string>("beamStyle", BEAM_DEFAULT_STYLE)
   const summaryCards = Store.Value<boolean>("summaryCards", true)
+  const lightMode = Store.Value<boolean>("lightMode", false)
+  const notifyDone = Store.Value<boolean>("notifyDone", true)
+  const budgetDaily = Store.Value<number>("budgetDaily", 0)
+  const budgetMonthly = Store.Value<number>("budgetMonthly", 0)
   const bgImage = Store.Value<string>("bgImage", "")
   const bgOpacity = Store.Value<number>("bgOpacity", BG_DEFAULT_OPACITY)
   const density = Store.Value<"comfortable" | "compact">("density", "comfortable")
@@ -115,6 +126,7 @@ export function createWorkbench(ctx: WindowContext) {
   }
 
   const beam = { preview: false }
+  let windowVisible = true
   let beamShader: string | null = null
   let beamShaderTried = false
   let beamBroken = false
@@ -126,7 +138,7 @@ export function createWorkbench(ctx: WindowContext) {
   function syncBeam(): void {
     let uniforms: number[] | null = null
     const state = beamState(Sessions.Routed())
-    if (!beamBroken && Shaders && beamOn.Get() && !reducedMotion() && (beam.preview || state !== "off")) {
+    if (!beamBroken && Shaders && beamOn.Get() && !lightMode.Get() && windowVisible && !reducedMotion() && (beam.preview || state !== "off")) {
       if (!beamShaderTried) {
         beamShaderTried = true
         try {
@@ -160,6 +172,13 @@ export function createWorkbench(ctx: WindowContext) {
       beamBroken = true
       beamSignature = ""
     }
+  }
+
+  if (App && App.VisibilityChanged) {
+    App.VisibilityChanged.Connect((visible: boolean) => {
+      windowVisible = visible !== false
+      syncBeam()
+    })
   }
 
   function setBeamPreview(on: boolean): void {
@@ -316,7 +335,7 @@ export function createWorkbench(ctx: WindowContext) {
         let image: ImageId | null = null
         try {
           if (bytes && bytes.length > 0 && Images) {
-            image = Images.Load("data:" + imageMime(dataFile) + ";base64," + bytesToBase64(bytes), { maxSize: 2560 })
+            image = Images.Load("data:" + imageMime(dataFile) + ";base64," + bytesToBase64(bytes), { maxSize: bgImageMaxSize(lightMode.Get()) })
           }
         } catch {
           image = null
@@ -350,7 +369,8 @@ export function createWorkbench(ctx: WindowContext) {
     ctx, Server, Servers, Sessions, Models, Layout, Store, I18n, System, Tabs, Shaders, App, Popover, Timeline, Dialog, Toast, Images, Workspace,
     changed, dataChanged, RANGES, activityKey,
     pillOn, footerOn, speedOn, beamOn, beamPalette, beamSpeed, beamThickness, beamTarget, beamStyle,
-    summaryCards, bgImage, bgOpacity, density, dense,
+    summaryCards, lightMode, notifyDone, budgetDaily, budgetMonthly,
+    bgImage, bgOpacity, density, dense,
     failures, liveFailureMessages, failureKey,
     activeTab: "session" as "session" | "overview" | "activity",
     range: "30d" as Range,

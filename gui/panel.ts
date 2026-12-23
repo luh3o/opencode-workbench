@@ -16,13 +16,15 @@ import {
   fmtPct,
   fmtSpeed,
   fmtTokens,
+  summaryCsv,
+  summaryMarkdown,
   toUsage,
   totalTokens,
 } from "./stats.ts"
 import type { Summary, SpeedMessage, Usage } from "./stats.ts"
 
 export function createPanel(wb: Workbench, deps: { overview: Overview; speed: Speed; search: Search; turns: Turns; git: Git }) {
-  const { Server, Servers, Sessions, Layout, Tabs, Dialog, System, I18n, Toast } = wb.ctx.services
+  const { Server, Servers, Sessions, Layout, Tabs, Dialog, System, I18n, Toast, Workspace } = wb.ctx.services
   const {
     changed, dataChanged, T, modelName, dense, sessionServer, contextStats,
     failures, liveFailureMessages, failureKey,
@@ -120,6 +122,21 @@ export function createPanel(wb: Workbench, deps: { overview: Overview; speed: Sp
     ])
   }
   let openProject: string | null = null
+  let overviewMetric: "cost" | "tokens" = "cost"
+
+  async function saveReport(name: string, content: string): Promise<void> {
+    if (!Workspace || typeof Workspace.SaveDownloadAsync !== "function") {
+      Toast.Error(T("report.failed"))
+      return
+    }
+    try {
+      const result = await Workspace.SaveDownloadAsync(name, content)
+      if (result && !result.error) Toast.Success(T("report.saved", { path: result.path || name }))
+      else Toast.Error(result && result.error ? result.error : T("report.failed"))
+    } catch {
+      Toast.Error(T("report.failed"))
+    }
+  }
 
   function projectUsage(view: View, summary: Summary, resource?: Resource<ProjectInfo[]>): UiNode | null {
     if (!summary.projects.length) return null
@@ -150,7 +167,41 @@ export function createPanel(wb: Workbench, deps: { overview: Overview; speed: Sp
     const summary = buildSummary(Math.max(10, overview.sessions.length))
     const daily = liveDailyCosts()
     if (!daily || !daily.history) ensureDailyHistory()
-    const chart = daily && daily.history ? { labels: daily.labels, values: daily.values } : summary.daily
+    const useTokens = overviewMetric === "tokens"
+    const hasHistory = !!(daily && daily.history && daily.values.length > 0)
+    const chart = hasHistory
+      ? { labels: daily!.labels, values: useTokens ? daily!.tokens : daily!.values }
+      : useTokens ? { labels: [], values: [] } : summary.daily
+    const weekCompare = (() => {
+      if (!hasHistory) return null
+      const series = useTokens ? daily!.tokens : daily!.values
+      if (series.length < 14) return null
+      let prev = 0
+      let now = 0
+      for (let i = 0; i < 7; i++) {
+        prev += series[i] || 0
+        now += series[7 + i] || 0
+      }
+      if (prev <= 0 && now <= 0) return null
+      const delta = prev > 0 ? Math.round(((now - prev) / prev) * 100) : 100
+      const fmt = useTokens ? fmtTokens : fmtCost
+      return { now: fmt(now), prev: fmt(prev), delta: (delta > 0 ? "+" : "") + delta + "%" }
+    })()
+    const reportLabels = {
+      title: T("report.title"), generated: T("report.generated"), total: T("report.total"),
+      sessions: T("overview.sessions"), cost: T("overview.totalCost"), tokens: T("overview.totalTokens"),
+      cache: T("overview.cacheHit"), byModel: T("overview.byModel"), byProvider: T("overview.byProvider"),
+      byAgent: T("overview.byAgent"), byProject: T("overview.byProject"), daily: T("report.daily"),
+      day: T("report.day"), name: T("report.name"),
+    }
+    const stamp = String(dayIndex(System.Now(), System.UtcOffset(System.Now())))
+    const exportReport = (kind: "csv" | "md") => {
+      const name = "workbench-" + wb.range + "-" + stamp + "." + kind
+      const content = kind === "csv"
+        ? summaryCsv(summary)
+        : summaryMarkdown(summary, reportLabels, T("range." + wb.range), new Date(System.Now()).toLocaleString(I18n.Locale().id))
+      void saveReport(name, content)
+    }
     const todayCost = daily && daily.today ? daily.today.cost : todaySummary()?.cost
     const todayStats = wb.range === "today" && daily && daily.today ? daily.today : null
     const totals = todayStats
@@ -205,6 +256,16 @@ export function createPanel(wb: Workbench, deps: { overview: Overview; speed: Sp
           }
         }),
       }),
+      ui.row({ w: "full", gap: 6, wrap: true, align: "center" }, [
+        ui.button({
+          text: T("report.exportCsv"), size: "small", variant: "outline",
+          onPress: view.Handler(() => exportReport("csv")),
+        }),
+        ui.button({
+          text: T("report.exportMarkdown"), size: "small", variant: "outline",
+          onPress: view.Handler(() => exportReport("md")),
+        }),
+      ]),
       ui.text(T("overview.note"), { size: 11, color: "text-weaker", wrap: true }),
       overview.status === "error"
         ? ui.col({ w: "full", gap: 8, pad: 12, fill: "surface-1", border: "border-weak", borderWidth: 1, radius: 10 }, [
@@ -246,16 +307,32 @@ export function createPanel(wb: Workbench, deps: { overview: Overview; speed: Sp
           ]),
         ]),
       ]),
-      card(T("overview.chartTitle"), [
+      card(useTokens ? T("overview.chartTitleTokens") : T("overview.chartTitle"), [
+        ui.segmented({
+          items: [
+            { id: "cost", label: T("overview.metricCost") },
+            { id: "tokens", label: T("overview.metricTokens") },
+          ],
+          value: overviewMetric,
+          showLabels: true,
+          onChange: view.Handler((ev) => {
+            if (ev.value !== "cost" && ev.value !== "tokens") return
+            overviewMetric = ev.value
+            changed.Fire()
+          }),
+        }),
         chart.values.some((v) => v > 0)
           ? ui.chart({
               kind: "bar",
               w: "full",
               labels: chart.labels,
-              series: [{ name: T("table.cost"), values: chart.values, color: "accent" }],
+              series: [{ name: T(useTokens ? "table.tokens" : "table.cost"), values: chart.values, color: "accent" }],
               height: 110,
             })
-          : ui.text(T("overview.noCost"), { size: 12, color: "text-weaker" }),
+          : ui.text(T(useTokens ? "overview.noTokens" : "overview.noCost"), { size: 12, color: "text-weaker" }),
+        weekCompare
+          ? ui.text(T("overview.compare", weekCompare), { size: 11, color: "text-weak", wrap: true })
+          : null,
       ]),
       todayStats ? null : projectUsage(view, summary, projects),
       (todayStats ? todayModelRows.length > 0 : summary.models.length > 0)

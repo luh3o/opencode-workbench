@@ -60,15 +60,27 @@ function dataUrlBytes(dataUrl: string): { bytes: Uint8Array; ext: string } | nul
   return bytes && bytes.length > 0 ? { bytes, ext } : null
 }
 
+function shortPath(value: string, max: number): string {
+  if (value.length <= max) return value
+  const head = Math.ceil((max - 1) / 2)
+  return value.slice(0, head) + "…" + value.slice(-(max - 1 - head))
+}
+
+export const BUDGET_DAILY_MAX = 50
+export const BUDGET_MONTHLY_MAX = 500
+
 export function createSettings(wb: Workbench) {
   const { Dialog, Toast, System, Workspace, Sessions, Layout, I18n, App } = wb.ctx.services
   const {
     changed, T, dense, reducedMotion,
     pillOn, footerOn, speedOn, beamOn, beamPalette, beamSpeed, beamThickness, beamTarget, beamStyle,
-    summaryCards, bgImage, bgOpacity, density, invalidateBgImage,
+    summaryCards, lightMode, notifyDone, budgetDaily, budgetMonthly,
+    bgImage, bgOpacity, density, invalidateBgImage,
   } = wb
   const displayStores = { pill: pillOn, footer: footerOn, speed: speedOn, beam: beamOn }
-  const extraStores = { summaryCards }
+  const extraStores = { summaryCards, lightMode, notifyDone }
+  const validBudget = (value: unknown, max: number): value is number =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= max
   async function exportSettings(): Promise<void> {
     let bgImageValue = bgImage.Get()
     if (isBgImageRef(bgImageValue.trim())) {
@@ -90,6 +102,7 @@ export function createSettings(wb: Workbench) {
       beamPalette: beamPalette.Get(), beamTarget: beamTarget.Get(), beamStyle: beamStyle.Get(),
       beamSpeed: beamSpeed.Get(), beamThickness: beamThickness.Get(),
       density: dense() ? "compact" : "comfortable",
+      budgetDaily: budgetDaily.Get(), budgetMonthly: budgetMonthly.Get(),
       bgImage: bgImageValue, bgOpacity: bgOpacity.Get(),
     }))
     Toast.Success(T("settings.copied"))
@@ -244,7 +257,9 @@ export function createSettings(wb: Workbench) {
       || (value.density !== undefined && value.density !== "comfortable" && value.density !== "compact")
       || (value.bgImage !== undefined && (typeof value.bgImage !== "string" || (value.bgImage !== "" && !validBgImage(value.bgImage.trim()))))
       || (value.bgOpacity !== undefined && (typeof value.bgOpacity !== "number" || !Number.isFinite(value.bgOpacity)
-        || value.bgOpacity < BG_OPACITY_MIN || value.bgOpacity > BG_OPACITY_MAX))) {
+        || value.bgOpacity < BG_OPACITY_MIN || value.bgOpacity > BG_OPACITY_MAX))
+      || (value.budgetDaily !== undefined && !validBudget(value.budgetDaily, BUDGET_DAILY_MAX))
+      || (value.budgetMonthly !== undefined && !validBudget(value.budgetMonthly, BUDGET_MONTHLY_MAX))) {
       Toast.Error(T("settings.importError"))
       return
     }
@@ -257,6 +272,8 @@ export function createSettings(wb: Workbench) {
     beamSpeed.Set(value.beamSpeed)
     beamThickness.Set(value.beamThickness)
     if (value.density === "comfortable" || value.density === "compact") density.Set(value.density)
+    if (typeof value.budgetDaily === "number") budgetDaily.Set(value.budgetDaily)
+    if (typeof value.budgetMonthly === "number") budgetMonthly.Set(value.budgetMonthly)
     let nextBgImage = typeof value.bgImage === "string" ? value.bgImage : undefined
     if (nextBgImage && /^data:image\//i.test(nextBgImage.trim())) {
       const ref = await persistBgDataUrl(nextBgImage.trim())
@@ -272,270 +289,333 @@ export function createSettings(wb: Workbench) {
 
   function settingsEntries() {
     return [
-          { id: "pill", title: T("settings.pill"), description: T("settings.pillDesc") },
-          { id: "footer", title: T("settings.footer"), description: T("settings.footerDesc") },
-          { id: "speed", title: T("settings.speed"), description: T("settings.speedDesc") },
-          { id: "density", title: T("settings.density"), description: T("settings.densityDesc") },
-          { id: "summaryCards", title: T("settings.summaryCards"), description: T("settings.summaryCardsDesc") },
-          { id: "bgImage", title: T("settings.bgImage"), description: T("settings.bgImageDesc") },
-          { id: "bgOpacity", title: T("settings.bgOpacity"), description: T("settings.bgOpacityDesc") },
-          { id: "beam", title: T("settings.beam"), description: T("settings.beamDesc") },
-          { id: "beamTarget", title: T("settings.beamTarget"), description: T("settings.beamTargetDesc") },
-          { id: "beamPalette", title: T("settings.beamPalette"), description: T("settings.beamPaletteDesc") },
-          { id: "beamStyle", title: T("settings.beamStyle"), description: T("settings.beamStyleDesc") },
-          { id: "beamSpeed", title: T("settings.beamSpeed"), description: T("settings.beamSpeedDesc") },
-          { id: "beamThickness", title: T("settings.beamThickness"), description: T("settings.beamThicknessDesc") },
-          { id: "beamPreview", title: T("settings.beamPreview"), description: T("settings.beamPreviewDesc") },
+      { id: "density", title: T("settings.density"), description: T("settings.densityDesc") },
+      { id: "summaryCards", title: T("settings.summaryCards"), description: T("settings.summaryCardsDesc") },
+      { id: "bgImage", title: T("settings.bgImage"), description: T("settings.bgImageDesc") },
+      { id: "bgOpacity", title: T("settings.bgOpacity"), description: T("settings.bgOpacityDesc") },
+      { id: "pill", title: T("settings.pill"), description: T("settings.pillDesc") },
+      { id: "footer", title: T("settings.footer"), description: T("settings.footerDesc") },
+      { id: "speed", title: T("settings.speed"), description: T("settings.speedDesc") },
+      { id: "lightMode", title: T("settings.lightMode"), description: T("settings.lightModeDesc") },
+      { id: "notifyDone", title: T("settings.notifyDone"), description: T("settings.notifyDoneDesc") },
+      { id: "budgetDaily", title: T("settings.budgetDaily"), description: T("settings.budgetDailyDesc") },
+      { id: "budgetMonthly", title: T("settings.budgetMonthly"), description: T("settings.budgetMonthlyDesc") },
+      { id: "beam", title: T("settings.beam"), description: T("settings.beamDesc") },
+      { id: "beamTarget", title: T("settings.beamTarget"), description: T("settings.beamTargetDesc") },
+      { id: "beamPalette", title: T("settings.beamPalette"), description: T("settings.beamPaletteDesc") },
+      { id: "beamStyle", title: T("settings.beamStyle"), description: T("settings.beamStyleDesc") },
+      { id: "beamSpeed", title: T("settings.beamSpeed"), description: T("settings.beamSpeedDesc") },
+      { id: "beamThickness", title: T("settings.beamThickness"), description: T("settings.beamThicknessDesc") },
+      { id: "beamPreview", title: T("settings.beamPreview"), description: T("settings.beamPreviewDesc") },
     ]
   }
 
+  function renderActions(view: View): UiNode {
+    return ui.button({
+      text: T("actions.openPanel"),
+      icon: "window-analytics",
+      variant: "outline",
+      size: "small",
+      onPress: view.Handler(() => Layout.OpenPanel("usage")),
+    })
+  }
+
   function renderSettings(view: View): UiNode | null {
-          const toggleRow = (id: string, title: string, description: string, checked: boolean, set: (on: boolean) => void, disabled = false) =>
-            ui.settingsRow(
-              { id, title, description },
-              ui.switch({
-                checked,
-                disabled,
-                onChange: view.Handler((ev) => {
-                  set(ev.checked === true)
-                  changed.Fire()
-                }),
+    const toggleRow = (id: string, title: string, description: string, checked: boolean, set: (on: boolean) => void, disabled = false) =>
+      ui.settingsRow(
+        { id, title, description },
+        ui.switch({
+          checked,
+          disabled,
+          onChange: view.Handler((ev) => {
+            set(ev.checked === true)
+            changed.Fire()
+          }),
+        }),
+      )
+    const version = [
+      "s4",
+      changed.Version(),
+      pillOn.Version(),
+      footerOn.Version(),
+      speedOn.Version(),
+      density.Version(),
+      beamOn.Version(),
+      beamPalette.Version(),
+      beamSpeed.Version(),
+      beamThickness.Version(),
+      beamTarget.Version(),
+      beamStyle.Version(),
+      summaryCards.Version(),
+      lightMode.Version(),
+      notifyDone.Version(),
+      budgetDaily.Version(),
+      budgetMonthly.Version(),
+      bgImage.Version(),
+      bgOpacity.Version(),
+      reducedMotion() ? "rm1" : "rm0",
+      I18n.Locale().id,
+    ].join("|")
+    return view.Memo("workbench-settings", version, () => {
+      const bg = bgImage.Get().trim()
+      const picked = isBgImageRef(bg)
+      const bgLabel = picked ? T("settings.bgImagePicked") : shortPath(bg, 44)
+      const beamDisabled = !beamOn.Get() || lightMode.Get()
+      return ui.col({ w: "full", maxW: 720, gap: 16, pb: 24 }, [
+        ui.settingsList({ title: T("settings.appearanceGroup") }, [
+          ui.settingsRow(
+            { id: "density", title: T("settings.density"), description: T("settings.densityDesc") },
+            ui.segmented({
+              items: [
+                { id: "comfortable", label: T("settings.density.comfortable") },
+                { id: "compact", label: T("settings.density.compact") },
+              ],
+              value: dense() ? "compact" : "comfortable",
+              onChange: view.Handler((ev) => {
+                if (ev.value !== "comfortable" && ev.value !== "compact") return
+                density.Set(ev.value)
+                changed.Fire()
               }),
-            )
-          const version = [
-            "s3",
-            changed.Version(),
-            pillOn.Version(),
-            footerOn.Version(),
-            speedOn.Version(),
-            density.Version(),
-            beamOn.Version(),
-            beamPalette.Version(),
-            beamSpeed.Version(),
-            beamThickness.Version(),
-            beamTarget.Version(),
-            beamStyle.Version(),
-            summaryCards.Version(),
-            bgImage.Version(),
-            bgOpacity.Version(),
-            reducedMotion() ? "rm1" : "rm0",
-            I18n.Locale().id,
-          ].join("|")
-          return view.Memo("workbench-settings", version, () => {
-            const bg = bgImage.Get().trim()
-            const bgPath = isBgImageRef(bg) ? T("settings.bgImagePicked") : bg
-            return ui.col({ w: "full", maxW: 720, gap: 16, pb: 24 }, [
-              ui.settingsList({ title: T("settings.appearanceGroup") }, [
-                toggleRow("pill", T("settings.pill"), T("settings.pillDesc"), pillOn.Get(), (on) => pillOn.Set(on)),
-                toggleRow("footer", T("settings.footer"), T("settings.footerDesc"), footerOn.Get(), (on) => footerOn.Set(on)),
-                toggleRow("speed", T("settings.speed"), T("settings.speedDesc"), speedOn.Get(), (on) => speedOn.Set(on)),
-                toggleRow("summaryCards", T("settings.summaryCards"), T("settings.summaryCardsDesc"), summaryCards.Get(), (on) => summaryCards.Set(on)),
-                ui.settingsRow(
-                  {
-                    id: "bgImage",
-                    title: T("settings.bgImage"),
-                    description: bg ? T("settings.bgImageCurrent", { path: bgPath }) : T("settings.bgImageDesc"),
-                  },
-                  ui.row({ gap: 6, align: "center", wrap: true }, [
-                    ui.button({
-                      text: T(bg ? "settings.bgImageChange" : "settings.bgImagePick"),
-                      size: "small",
-                      variant: "outline",
-                      onPress: view.Handler(() => pickBgImageFile()),
-                    }),
-                    ui.button({
-                      text: T("settings.bgImageUrl"),
-                      size: "small",
-                      variant: "ghost",
-                      onPress: view.Handler(() => pickBgImageUrl()),
-                    }),
-                    bg
-                      ? ui.button({
-                          text: T("settings.bgImageClear"),
-                          size: "small",
-                          variant: "ghost",
-                          onPress: view.Handler(() => {
-                            bgImage.Set("")
-                            changed.Fire()
-                          }),
-                        })
-                      : null,
-                  ]),
-                ),
-                ui.settingsRow(
-                  { id: "bgOpacity", title: T("settings.bgOpacity"), description: T("settings.bgOpacityDesc") },
-                  ui.slider({
-                    w: 150,
-                    value: bgOpacity.Get(),
-                    min: BG_OPACITY_MIN,
-                    max: BG_OPACITY_MAX,
-                    step: 5,
-                    showValue: true,
+            }),
+          ),
+          toggleRow("summaryCards", T("settings.summaryCards"), T("settings.summaryCardsDesc"), summaryCards.Get(), (on) => summaryCards.Set(on)),
+          ui.settingsRow(
+            {
+              id: "bgImage",
+              title: T("settings.bgImage"),
+              description: bg ? T("settings.bgImageCurrent", { path: bgLabel }) : T("settings.bgImageDesc"),
+              help: bg && !picked && bgLabel !== bg ? bg : undefined,
+            },
+            ui.row({ gap: 6, align: "center", wrap: true }, [
+              ui.button({
+                text: T(bg ? "settings.bgImageChange" : "settings.bgImagePick"),
+                size: "small",
+                variant: "outline",
+                onPress: view.Handler(() => pickBgImageFile()),
+              }),
+              ui.button({
+                text: T("settings.bgImageUrl"),
+                size: "small",
+                variant: "ghost",
+                onPress: view.Handler(() => pickBgImageUrl()),
+              }),
+              bg
+                ? ui.button({
+                    text: T("settings.bgImageClear"),
                     size: "small",
-                    disabled: !bg,
-                    onChange: view.Handler((ev) => {
-                      if (typeof ev.numberValue === "number") {
-                        bgOpacity.Set(Math.min(BG_OPACITY_MAX, Math.max(BG_OPACITY_MIN, Math.round(ev.numberValue))))
-                        changed.Fire()
-                      }
-                    }),
-                  }),
-                ),
-                ui.settingsRow(
-                  { id: "density", title: T("settings.density"), description: T("settings.densityDesc") },
-                  ui.segmented({
-                    items: [
-                      { id: "comfortable", label: T("settings.density.comfortable") },
-                      { id: "compact", label: T("settings.density.compact") },
-                    ],
-                    value: dense() ? "compact" : "comfortable",
-                    onChange: view.Handler((ev) => {
-                      if (ev.value !== "comfortable" && ev.value !== "compact") return
-                      density.Set(ev.value)
+                    variant: "ghost",
+                    onPress: view.Handler(() => {
+                      bgImage.Set("")
                       changed.Fire()
                     }),
-                  }),
-                ),
-              ]),
-              ui.settingsList({ title: T("settings.beamGroup") }, [
-                ui.settingsRow(
-                  { id: "beam", title: T("settings.beam"), description: T("settings.beamDesc") },
-                  ui.switch({
-                    checked: beamOn.Get(),
-                    onChange: view.Handler((ev) => {
-                      beamOn.Set(ev.checked === true)
-                      changed.Fire()
-                    }),
-                  }),
-                ),
-                ui.settingsRow(
-                  { id: "beamTarget", title: T("settings.beamTarget"), description: T("settings.beamTargetDesc") },
-                  ui.select({
-                    w: 150,
-                    value: beamTarget.Get(),
-                    disabled: !beamOn.Get(),
-                    options: BEAM_TARGET_IDS.map((id) => ({ value: id, label: T("beam.target." + id) })),
-                    onChange: view.Handler((ev) => {
-                      if (ev.value && isBeamTarget(ev.value)) beamTarget.Set(ev.value)
-                    }),
-                  }),
-                ),
-                ui.settingsRow(
-                  { id: "beamPalette", title: T("settings.beamPalette"), description: T("settings.beamPaletteDesc") },
-                  ui.select({
-                    w: 150,
-                    value: beamPalette.Get(),
-                    disabled: !beamOn.Get(),
-                    options: BEAM_PALETTE_IDS.map((id) => ({ value: id, label: T("beam.palette." + id) })),
-                    onChange: view.Handler((ev) => {
-                      if (ev.value) beamPalette.Set(ev.value)
-                    }),
-                  }),
-                ),
-                ui.settingsRow(
-                  { id: "beamStyle", title: T("settings.beamStyle"), description: T("settings.beamStyleDesc") },
-                  ui.select({
-                    w: 150,
-                    value: isBeamStyle(beamStyle.Get()) ? beamStyle.Get() : BEAM_DEFAULT_STYLE,
-                    disabled: !beamOn.Get(),
-                    options: BEAM_STYLE_IDS.map((id) => ({ value: id, label: T("beam.style." + id) })),
-                    onChange: view.Handler((ev) => {
-                      if (ev.value && isBeamStyle(ev.value)) beamStyle.Set(ev.value)
-                    }),
-                  }),
-                ),
-                ui.settingsRow(
-                  { id: "beamSpeed", title: T("settings.beamSpeed"), description: T("settings.beamSpeedDesc") },
-                  ui.slider({
-                    w: 150,
-                    value: beamSpeed.Get(),
-                    min: BEAM_SCALE_PERCENT_MIN,
-                    max: BEAM_SCALE_PERCENT_MAX,
-                    step: 5,
-                    showValue: true,
-                    size: "small",
-                    disabled: !beamOn.Get(),
-                    onChange: view.Handler((ev) => {
-                      if (typeof ev.numberValue === "number") beamSpeed.Set(Math.round(ev.numberValue))
-                    }),
-                  }),
-                ),
-                ui.settingsRow(
-                  { id: "beamThickness", title: T("settings.beamThickness"), description: T("settings.beamThicknessDesc") },
-                  ui.slider({
-                    w: 150,
-                    value: beamThickness.Get(),
-                    min: BEAM_SCALE_PERCENT_MIN,
-                    max: BEAM_SCALE_PERCENT_MAX,
-                    step: 5,
-                    showValue: true,
-                    size: "small",
-                    disabled: !beamOn.Get(),
-                    onChange: view.Handler((ev) => {
-                      if (typeof ev.numberValue === "number") beamThickness.Set(Math.round(ev.numberValue))
-                    }),
-                  }),
-                ),
-                ui.settingsRow(
-                  { id: "beamPreview", title: T("settings.beamPreview"), description: T("settings.beamPreviewDesc") },
-                  ui.switch({
-                    checked: wb.beam.preview,
-                    disabled: !beamOn.Get() || reducedMotion(),
-                    onChange: view.Handler((ev) => {
-                      wb.setBeamPreview(ev.checked === true)
-                    }),
-                  }),
-                ),
-              ]),
-              ui.settingsList({ title: T("settings.moreGroup") }, [
-                ui.row({ w: "full", gap: 6, wrap: true }, [
-                  ui.button({
-                    text: T("actions.openPanel"),
-                    icon: "window-analytics",
-                    variant: "outline",
-                    size: "small",
-                    onPress: view.Handler(() => Layout.OpenPanel("usage")),
-                  }),
-                ]),
-              ]),
-              ui.col({ w: "full", gap: 4 }, [
-                reducedMotion() ? ui.text(T("settings.beamReducedMotion"), { size: 12, color: "text-weak", wrap: true }) : null,
-                ui.text(T("settings.beamNote"), { size: 12, color: "text-weak", wrap: true }),
-                ui.text(T("settings.themeNote"), { size: 12, color: "text-weak", wrap: true }),
-                ui.text(T("settings.languageNote"), { size: 12, color: "text-weak", wrap: true }),
-              ]),
-              ui.row({ w: "full", gap: 8, wrap: true }, [
-                ui.button({ text: T("settings.export"), variant: "outline", size: "small", onPress: view.Handler(exportSettings) }),
-                ui.button({ text: T("settings.import"), variant: "outline", size: "small", onPress: view.Handler(importSettings) }),
-                ui.button({
-                  text: T("settings.reset"),
-                  icon: "reset",
-                  variant: "ghost",
-                  size: "small",
-                  onPress: view.Handler(() => {
-                    pillOn.Set(true)
-                    footerOn.Set(true)
-                    speedOn.Set(true)
-                    density.Set("comfortable")
-                    summaryCards.Set(true)
-                    bgImage.Set("")
-                    bgOpacity.Set(BG_DEFAULT_OPACITY)
-                    beamOn.Set(true)
-                    beamPalette.Set(BEAM_DEFAULT_PALETTE)
-                    beamSpeed.Set(BEAM_DEFAULT_SPEED)
-                    beamThickness.Set(BEAM_DEFAULT_THICKNESS)
-                    beamTarget.Set(BEAM_DEFAULT_TARGET)
-                    beamStyle.Set(BEAM_DEFAULT_STYLE)
-                    wb.setBeamPreview(false)
-                  }),
-                }),
-              ]),
-            ])
-          })
+                  })
+                : null,
+            ]),
+          ),
+          ui.settingsRow(
+            { id: "bgOpacity", title: T("settings.bgOpacity"), description: T("settings.bgOpacityDesc") },
+            ui.slider({
+              w: 150,
+              value: bgOpacity.Get(),
+              min: BG_OPACITY_MIN,
+              max: BG_OPACITY_MAX,
+              step: 5,
+              showValue: true,
+              size: "small",
+              disabled: !bg,
+              onChange: view.Handler((ev) => {
+                if (typeof ev.numberValue === "number") {
+                  bgOpacity.Set(Math.min(BG_OPACITY_MAX, Math.max(BG_OPACITY_MIN, Math.round(ev.numberValue))))
+                  changed.Fire()
+                }
+              }),
+            }),
+          ),
+        ]),
+        ui.settingsList({ title: T("settings.group") }, [
+          toggleRow("pill", T("settings.pill"), T("settings.pillDesc"), pillOn.Get(), (on) => pillOn.Set(on)),
+          toggleRow("footer", T("settings.footer"), T("settings.footerDesc"), footerOn.Get(), (on) => footerOn.Set(on)),
+          toggleRow("speed", T("settings.speed"), T("settings.speedDesc"), speedOn.Get(), (on) => speedOn.Set(on)),
+        ]),
+        ui.settingsList({ title: T("settings.budgetGroup") }, [
+          toggleRow("lightMode", T("settings.lightMode"), T("settings.lightModeDesc"), lightMode.Get(), (on) => {
+            lightMode.Set(on)
+            if (on && wb.beam.preview) wb.setBeamPreview(false)
+          }),
+          toggleRow("notifyDone", T("settings.notifyDone"), T("settings.notifyDoneDesc"), notifyDone.Get(), (on) => notifyDone.Set(on)),
+          ui.settingsRow(
+            { id: "budgetDaily", title: T("settings.budgetDaily"), description: T("settings.budgetDailyDesc") },
+            ui.slider({
+              w: 150,
+              value: budgetDaily.Get(),
+              min: 0,
+              max: BUDGET_DAILY_MAX,
+              step: 0.5,
+              showValue: true,
+              size: "small",
+              onChange: view.Handler((ev) => {
+                if (typeof ev.numberValue === "number") {
+                  budgetDaily.Set(Math.min(BUDGET_DAILY_MAX, Math.max(0, Math.round(ev.numberValue * 100) / 100)))
+                  changed.Fire()
+                }
+              }),
+            }),
+          ),
+          ui.settingsRow(
+            { id: "budgetMonthly", title: T("settings.budgetMonthly"), description: T("settings.budgetMonthlyDesc") },
+            ui.slider({
+              w: 150,
+              value: budgetMonthly.Get(),
+              min: 0,
+              max: BUDGET_MONTHLY_MAX,
+              step: 5,
+              showValue: true,
+              size: "small",
+              onChange: view.Handler((ev) => {
+                if (typeof ev.numberValue === "number") {
+                  budgetMonthly.Set(Math.min(BUDGET_MONTHLY_MAX, Math.max(0, Math.round(ev.numberValue * 100) / 100)))
+                  changed.Fire()
+                }
+              }),
+            }),
+          ),
+        ]),
+        ui.settingsList({ title: T("settings.beamGroup") }, [
+          ui.settingsRow(
+            { id: "beam", title: T("settings.beam"), description: T("settings.beamDesc") },
+            ui.switch({
+              checked: beamOn.Get(),
+              disabled: lightMode.Get(),
+              onChange: view.Handler((ev) => {
+                beamOn.Set(ev.checked === true)
+                changed.Fire()
+              }),
+            }),
+          ),
+          ui.settingsRow(
+            { id: "beamTarget", title: T("settings.beamTarget"), description: T("settings.beamTargetDesc") },
+            ui.select({
+              w: 150,
+              value: beamTarget.Get(),
+              disabled: beamDisabled,
+              options: BEAM_TARGET_IDS.map((id) => ({ value: id, label: T("beam.target." + id) })),
+              onChange: view.Handler((ev) => {
+                if (ev.value && isBeamTarget(ev.value)) beamTarget.Set(ev.value)
+              }),
+            }),
+          ),
+          ui.settingsRow(
+            { id: "beamPalette", title: T("settings.beamPalette"), description: T("settings.beamPaletteDesc") },
+            ui.select({
+              w: 150,
+              value: beamPalette.Get(),
+              disabled: beamDisabled,
+              options: BEAM_PALETTE_IDS.map((id) => ({ value: id, label: T("beam.palette." + id) })),
+              onChange: view.Handler((ev) => {
+                if (ev.value) beamPalette.Set(ev.value)
+              }),
+            }),
+          ),
+          ui.settingsRow(
+            { id: "beamStyle", title: T("settings.beamStyle"), description: T("settings.beamStyleDesc") },
+            ui.select({
+              w: 150,
+              value: isBeamStyle(beamStyle.Get()) ? beamStyle.Get() : BEAM_DEFAULT_STYLE,
+              disabled: beamDisabled,
+              options: BEAM_STYLE_IDS.map((id) => ({ value: id, label: T("beam.style." + id) })),
+              onChange: view.Handler((ev) => {
+                if (ev.value && isBeamStyle(ev.value)) beamStyle.Set(ev.value)
+              }),
+            }),
+          ),
+          ui.settingsRow(
+            { id: "beamSpeed", title: T("settings.beamSpeed"), description: T("settings.beamSpeedDesc") },
+            ui.slider({
+              w: 150,
+              value: beamSpeed.Get(),
+              min: BEAM_SCALE_PERCENT_MIN,
+              max: BEAM_SCALE_PERCENT_MAX,
+              step: 5,
+              showValue: true,
+              size: "small",
+              disabled: beamDisabled,
+              onChange: view.Handler((ev) => {
+                if (typeof ev.numberValue === "number") beamSpeed.Set(Math.round(ev.numberValue))
+              }),
+            }),
+          ),
+          ui.settingsRow(
+            { id: "beamThickness", title: T("settings.beamThickness"), description: T("settings.beamThicknessDesc") },
+            ui.slider({
+              w: 150,
+              value: beamThickness.Get(),
+              min: BEAM_SCALE_PERCENT_MIN,
+              max: BEAM_SCALE_PERCENT_MAX,
+              step: 5,
+              showValue: true,
+              size: "small",
+              disabled: beamDisabled,
+              onChange: view.Handler((ev) => {
+                if (typeof ev.numberValue === "number") beamThickness.Set(Math.round(ev.numberValue))
+              }),
+            }),
+          ),
+          ui.settingsRow(
+            { id: "beamPreview", title: T("settings.beamPreview"), description: T("settings.beamPreviewDesc") },
+            ui.switch({
+              checked: wb.beam.preview,
+              disabled: beamDisabled || reducedMotion(),
+              onChange: view.Handler((ev) => {
+                wb.setBeamPreview(ev.checked === true)
+              }),
+            }),
+          ),
+        ]),
+        ui.col({ w: "full", gap: 4 }, [
+          reducedMotion() ? ui.text(T("settings.beamReducedMotion"), { size: 12, color: "text-weak", wrap: true }) : null,
+          ui.text(T("settings.beamNote"), { size: 12, color: "text-weak", wrap: true }),
+          ui.text(T("settings.generalNote"), { size: 12, color: "text-weak", wrap: true }),
+        ]),
+        ui.row({ w: "full", gap: 8, wrap: true }, [
+          ui.button({ text: T("settings.export"), variant: "outline", size: "small", onPress: view.Handler(exportSettings) }),
+          ui.button({ text: T("settings.import"), variant: "outline", size: "small", onPress: view.Handler(importSettings) }),
+          ui.button({
+            text: T("settings.reset"),
+            icon: "reset",
+            variant: "ghost",
+            size: "small",
+            onPress: view.Handler(async () => {
+              const confirmed = typeof Dialog.ConfirmAsync === "function"
+                ? await Dialog.ConfirmAsync({ title: T("settings.reset"), body: T("settings.resetConfirm") })
+                : true
+              if (!confirmed) return
+              pillOn.Set(true)
+              footerOn.Set(true)
+              speedOn.Set(true)
+              density.Set("comfortable")
+              summaryCards.Set(true)
+              lightMode.Set(false)
+              notifyDone.Set(true)
+              budgetDaily.Set(0)
+              budgetMonthly.Set(0)
+              bgImage.Set("")
+              bgOpacity.Set(BG_DEFAULT_OPACITY)
+              beamOn.Set(true)
+              beamPalette.Set(BEAM_DEFAULT_PALETTE)
+              beamSpeed.Set(BEAM_DEFAULT_SPEED)
+              beamThickness.Set(BEAM_DEFAULT_THICKNESS)
+              beamTarget.Set(BEAM_DEFAULT_TARGET)
+              beamStyle.Set(BEAM_DEFAULT_STYLE)
+              wb.setBeamPreview(false)
+            }),
+          }),
+        ]),
+      ])
+    })
   }
 
   void migrateBgImage()
-  return { exportSettings, pickBgImageUrl, pickBgImageFile, importSettings, entries: settingsEntries, render: renderSettings }
+  return { exportSettings, pickBgImageUrl, pickBgImageFile, importSettings, entries: settingsEntries, renderActions, render: renderSettings }
 }
 
 export type Settings = ReturnType<typeof createSettings>

@@ -185,6 +185,20 @@ function UsagePage(props: { range: Range; onCycle: () => void }) {
 
   const chartMax = createMemo(() => Math.max(0, ...summary().daily.values))
 
+  const todayCost = createMemo(() => {
+    rev()
+    const sessions = context.data.session.list() as unknown as RawSession[]
+    return dailyCost(sessions, 1, Date.now(), utcOffset).values[0] || 0
+  })
+
+  const activeSessions = createMemo(() => {
+    rev()
+    const sessions = context.data.session.list() as any[]
+    return sessions.filter((session) =>
+      session.status === "waiting-permission" || session.status === "waiting-question"
+      || session.status === "busy" || session.busy === true)
+  })
+
   return (
     <box flexDirection="column" padding={1} gap={1}>
       <box flexDirection="row" gap={2}>
@@ -202,10 +216,34 @@ function UsagePage(props: { range: Range; onCycle: () => void }) {
 
       <box flexDirection="row" gap={3} flexWrap="wrap">
         <Metric label="Chi phí" value={fmtCost(summary().cost)} strong />
+        <Metric label="Hôm nay" value={fmtCost(todayCost())} />
         <Metric label="Token" value={fmtTokens(totalTokens(summary().usage))} />
         <Metric label="Cache" value={fmtPct(summary().cacheHit)} />
         <Metric label="Phiên" value={String(summary().count)} />
       </box>
+
+      <box flexDirection="row" gap={3} flexWrap="wrap">
+        <Metric label="Đầu vào" value={fmtTokens(summary().usage.input)} />
+        <Metric label="Đầu ra" value={fmtTokens(summary().usage.output)} />
+        <Metric label="Suy luận" value={fmtTokens(summary().usage.reasoning)} />
+        <Metric label="Cache đọc" value={fmtTokens(summary().usage.cacheRead)} />
+        <Metric label="Cache ghi" value={fmtTokens(summary().usage.cacheWrite)} />
+      </box>
+
+      <text fg={theme.text.muted}>Phiên đang xử lý hoặc chờ bạn</text>
+      <Show when={activeSessions().length > 0} fallback={<text fg={theme.text.faint}>Không có phiên nào đang chạy hoặc chờ phản hồi.</text>}>
+        <For each={activeSessions()}>
+          {(session) => (
+            <box flexDirection="row" gap={2}>
+              <text fg={theme.text.base}>{cut(session.title || session.id, 44)}</text>
+              <text fg={theme.text.muted}>
+                {session.status === "waiting-permission" ? "Chờ cấp quyền"
+                  : session.status === "waiting-question" ? "Chờ trả lời" : "Đang xử lý"}
+              </text>
+            </box>
+          )}
+        </For>
+      </Show>
 
       <box flexDirection="column">
         <text fg={theme.text.muted}>Chi phí 14 ngày gần nhất (theo ngày hoạt động cuối, ngoài bộ lọc)</text>

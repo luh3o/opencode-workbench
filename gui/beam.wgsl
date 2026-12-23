@@ -167,8 +167,13 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     if (sd > pad) {
         return rune_from_srgb(rune_sample_srgb(in.uv));
     }
-    let content = rune_sample_srgb(in.uv);
     let thickness = clamp(rune_param(34u), 0.25, 2.0);
+    // Everything the beam draws is gone by 27*thickness inside the frame (3 sigma of the widest orbit blob),
+    // so the large interior skips the perimeter math and blob loop entirely.
+    if (sd < -27.0 * thickness) {
+        return rune_from_srgb(rune_sample_srgb(in.uv));
+    }
+    let content = rune_sample_srgb(in.uv);
     let speed = clamp(rune_param(33u), 0.25, 2.0);
     let luma = dot(content.rgb, vec3<f32>(0.299, 0.587, 0.114));
     let dark = 1.0 - smoothstep(0.25, 0.55, luma);

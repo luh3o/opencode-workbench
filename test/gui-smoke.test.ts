@@ -137,6 +137,11 @@ function harness(overview: any[]) {
     sessionsChanged: makeSignal(),
     routedChanged: makeSignal(),
     reducedMotionChanged: makeSignal(),
+    visibility: makeSignal(),
+    notifications: [] as any[],
+    downloads: [] as any[],
+    imageSizes: [] as number[],
+    toasts: [] as string[],
     popovers: [] as any[],
     messages: [] as any[],
     turns: [] as any[],
@@ -231,7 +236,8 @@ function harness(overview: any[]) {
     CopyText: (text: string) => { state.clipboard = text },
   }
   Services.Dialog = { PromptAsync: async () => state.prompt, ConfirmAsync: async () => state.confirm === true }
-  Services.Toast = { Success: () => {}, Error: (title: string) => { state.toastError = title } }
+  Services.Toast = { Success: (title: string) => { state.toasts.push(title) }, Error: (title: string) => { state.toastError = title } }
+  Services.Notifications = { Notify: (spec: any) => state.notifications.push(spec) }
   Services.I18n = makeI18n(state, i18nChanged)
   Services.Store = { Value: (name: string, fallback: any) => stores[name] || (stores[name] = makeStore(fallback)) }
   Services.Shaders = {
@@ -243,16 +249,24 @@ function harness(overview: any[]) {
     SetWindowShader: (target: string, spec: any) => add("windowShader", { target, ...spec }),
   }
   Services.Images = {
-    Load: (src: string) => ({ image: "load:" + src }),
-    LoadWorkspace: (path: string) => /^[a-z]:[\\/]/i.test(path) && !path.startsWith("D:/proj") ? null : { image: "ws:" + path },
+    Load: (src: string, options?: any) => { state.imageSizes.push(options?.maxSize ?? 0); return { image: "load:" + src } },
+    LoadWorkspace: (path: string, options?: any) => {
+      state.imageSizes.push(options?.maxSize ?? 0)
+      return /^[a-z]:[\\/]/i.test(path) && !path.startsWith("D:/proj") ? null : { image: "ws:" + path }
+    },
     State: () => ({ status: state.bgImageFailed ? "failed" : "loaded" }),
   }
   Services.Workspace = {
     PickFileAsync: async () => state.pickedFiles,
     ReadBytesAsync: async (path: string) => state.readBytes[path] ?? null,
     Relative: (path: string, dir: string) => path.startsWith(dir + "/") ? path.slice(dir.length + 1) : null,
+    SaveDownloadAsync: async (name: string, content: string) => {
+      state.downloads.push({ name, content })
+      return { path: "D:/Downloads/" + name }
+    },
   }
   Services.App = {
+    VisibilityChanged: state.visibility,
     ReducedMotion: () => state.reducedMotion,
     ReducedMotionChanged: state.reducedMotionChanged,
     SetBadge: (count?: number) => { state.badges.push(count ?? 0) },
@@ -418,14 +432,19 @@ test("pill and footer toggles take effect, including changes from another window
 
   const settingsTree = page.spec.render(h.view, {})
   const switches = walk(settingsTree).filter((node) => node.kind === "switch")
-  assert.equal(switches.length, 6)
-  assert.equal(switches[0].props.checked, true)
+  assert.equal(switches.length, 8)
+  const control = (id: string) => {
+    const row = find(page.spec.render(h.view, {}), (node: any) => node.kind === "settingsRow" && node.props.id === id)
+    assert.ok(row, "row exists: " + id)
+    return row.children[0]
+  }
+  assert.equal(control("pill").props.checked, true)
 
-  switches[0].props.onChange({ checked: false })
+  control("pill").props.onChange({ checked: false })
   assert.equal(ring.spec.render(h.view, ringProps), null)
   assert.equal(h.stores.pill.Get(), false)
   assert.equal(page.spec.render(h.view, {}).children.length > 0, true)
-  assert.equal(walk(page.spec.render(h.view, {})).filter((node) => node.kind === "switch")[0].props.checked, false)
+  assert.equal(control("pill").props.checked, false)
 
   const footerProps = {
     messageId: "m1",
@@ -441,7 +460,7 @@ test("pill and footer toggles take effect, including changes from another window
   const footer = slot.spec.render(h.view, footerProps)
   assert.ok(footer, "footer renders by default")
   assert.match(texts(footer).join(" "), /2 bước/)
-  switches[1].props.onChange({ checked: false })
+  control("footer").props.onChange({ checked: false })
   assert.equal(slot.spec.render(h.view, footerProps), null)
 
   // Another window flips the saved value: the local ring must hide too.
@@ -451,11 +470,16 @@ test("pill and footer toggles take effect, including changes from another window
   assert.equal(ring.spec.render(h.view, ringProps), null)
   h.stores.pill.Set(true)
 
-  // Reset button restores both switches.
+  // Reset asks first, and only restores defaults after confirmation.
   const reset = find(page.spec.render(h.view, {}), (node) => node.kind === "button" && node.props.text === vi["settings.reset"])
-  reset.props.onPress({})
+  await reset.props.onPress({})
+  await flush()
+  assert.equal(h.stores.footer.Get(), false, "cancelling reset keeps options")
+  h.state.confirm = true
+  await reset.props.onPress({})
+  await flush()
   const afterReset = walk(page.spec.render(h.view, {})).filter((node) => node.kind === "switch")
-  assert.deepEqual(afterReset.map((node) => node.props.checked), [true, true, true, true, true, false])
+  assert.deepEqual(afterReset.map((node) => node.props.checked), [true, true, true, true, false, true, true, false])
   assert.ok(slot.spec.render(h.view, footerProps))
 })
 
@@ -562,13 +586,22 @@ test("Desktop groups waiting child sessions and renders turn, Git, and task deta
   assert.ok(texts(branches()).includes("origin/main"))
   assert.ok(!texts(branches()).includes("topic"))
 
+  // Worktree rows copy the folder path and can open a fresh draft session there.
+  const otherWorktree = find(branches(), (node) => node.props?.key === "d:/other checkout")
+  const worktreeButtons = walk(otherWorktree).filter((node) => node.kind === "button")
+  worktreeButtons.find((node) => node.props.text === vi["git.copy"]).props.onPress({})
+  assert.equal(h.state.clipboard, "D:/Other checkout")
+  h.state.tabs.length = 0
+  worktreeButtons.find((node) => node.props.text === vi["git.openSession"]).props.onPress({})
+  assert.deepEqual(h.state.tabs.at(-1), { directory: "D:/Other checkout", server: "remote", focus: true })
+
   find(render(), (node) => node.kind === "tabs").props.onChange({ value: "activity" })
   const activity = render()
   const parentRow = find(activity, (node) => node.props?.label === "Parent")
   const childRow = find(activity, (node) => node.props?.label === "Child")
   assert.ok(childRow.props.pl > parentRow.props.pl)
   childRow.props.onPress({})
-  assert.deepEqual(h.state.tabs, [{ sessionId: "child", server: "remote", focus: true }])
+  assert.deepEqual(h.state.tabs.at(-1), { sessionId: "child", server: "remote", focus: true })
 
   const slot = contribution(h, "slot", (spec: any) => spec.id === "composer-workspace-progress")
   const composer = renderSlot(h, slot, { sessionId: parent.id })
@@ -669,8 +702,14 @@ test("completed background sessions are counted once and cleared when opened", a
   assert.equal(tabs().props.value, "overview")
   assert.equal(h.state.badges.at(-1), 0)
   success(current.id)
+  assert.equal(h.state.notifications.length, 0, "the open session does not notify")
   success(background.id)
   success(background.id)
+  assert.equal(h.state.notifications.length, 1, "background completion notifies once")
+  assert.equal(h.state.notifications[0].sessionId, "back")
+  assert.equal(h.state.notifications[0].server, "local")
+  assert.equal(h.state.notifications[0].sound, true)
+  assert.match(h.state.notifications[0].body, /Back/)
   assert.equal(h.state.badges.at(-1), 1)
   assert.ok(JSON.stringify(tabs().props).includes(vi["tab.activityShort"] + " (1)"))
   const badge = trigger()
@@ -688,6 +727,10 @@ test("completed background sessions are counted once and cleared when opened", a
   assert.equal(h.state.badges.at(-1), 0)
   assert.ok(!texts(render()).includes(vi["activity.completed"]))
   assert.equal(trigger().kind, "iconButton")
+  h.stores.notifyDone.Set(false)
+  h.eventSignals.get("session.execution.succeeded").Fire({ serverId: "local", data: { sessionID: "quiet" } })
+  assert.equal(h.state.notifications.length, 1, "turning the store off silences notifications")
+  h.stores.notifyDone.Set(true)
 })
 
 test("session outline follows the timeline and jumps to the prompt on the right server", async () => {
@@ -1049,6 +1092,22 @@ test("panel renders session details, overview, range filter, stale error and emp
   let treeTexts = texts(tree)
   assert.ok(treeTexts.includes(vi["overview.note"]))
   assert.ok(treeTexts.includes(vi["overview.chartTitle"]))
+  // Reports save through Workspace.SaveDownloadAsync as CSV and Markdown.
+  find(tree, (node) => node.kind === "button" && node.props.text === vi["report.exportCsv"]).props.onPress({})
+  await flush()
+  assert.equal(h.state.downloads[0].name.endsWith(".csv"), true)
+  assert.match(h.state.downloads[0].content, /^section,key,sessions,cost_usd/)
+  find(tree, (node) => node.kind === "button" && node.props.text === vi["report.exportMarkdown"]).props.onPress({})
+  await flush()
+  assert.match(h.state.downloads[1].content, /^# Báo cáo Workbench/)
+  assert.match(h.state.toasts.at(-1), /workbench-30d-/)
+  // Switching the chart metric to tokens before history loads shows the empty token state.
+  const metric = find(tree, (node) => node.kind === "segmented" && node.props?.items?.some((item: any) => item.id === "tokens"))
+  metric.props.onChange({ value: "tokens" })
+  assert.ok(texts(panel.spec.render(h.view, props)).includes(vi["overview.noTokens"]))
+  metric.props.onChange({ value: "cost" })
+  tree = panel.spec.render(h.view, props)
+  treeTexts = texts(tree)
   const modelTable = find(tree, (node) => node.kind === "table" && node.props.columns.some((column: any) => column.key === "cache"))
   assert.ok(modelTable.props.rows.some((row: any) => row.name === "Model One" && row.cache === "84%"))
   const chart = find(tree, (node) => node.kind === "chart")
@@ -1147,7 +1206,7 @@ test("language change re-registers translated titles and keeps locale catalogs i
   assert.equal(h.log.all.filter((item: any) => item.kind === "panel").length, 2)
   assert.equal(newPanel.spec.title, en["panel.title"])
   assert.equal(newCommand.spec.title, en["command.usage"])
-  assert.equal(newPage.spec.entries[0].title, en["settings.pill"])
+  assert.equal(newPage.spec.entries[0].title, en["settings.density"])
   const tree = newPanel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
   find(tree, (node) => node.kind === "tabs").props.onChange({ value: "overview" })
   assert.ok(texts(newPanel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })).includes(en["overview.note"]))
@@ -1817,8 +1876,15 @@ test("working frame beam follows the routed session and its settings", async () 
   const page = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
   assert.deepEqual(
     page.spec.entries.map((entry: any) => entry.id),
-    ["pill", "footer", "speed", "density", "summaryCards", "bgImage", "bgOpacity", "beam", "beamTarget", "beamPalette", "beamStyle", "beamSpeed", "beamThickness", "beamPreview"],
+    ["density", "summaryCards", "bgImage", "bgOpacity", "pill", "footer", "speed", "lightMode", "notifyDone", "budgetDaily", "budgetMonthly", "beam", "beamTarget", "beamPalette", "beamStyle", "beamSpeed", "beamThickness", "beamPreview"],
   )
+  assert.deepEqual(
+    walk(page.spec.render(h.view, {})).filter((node: any) => node.kind === "settingsList").map((node: any) => node.props.title),
+    [vi["settings.appearanceGroup"], vi["settings.group"], vi["settings.budgetGroup"], vi["settings.beamGroup"]],
+    "settings are grouped by purpose",
+  )
+  page.spec.renderActions(h.view).props.onPress({})
+  assert.deepEqual(h.state.layout.at(-1), ["panel", "usage"], "header action opens the usage panel")
   const control = (id: string) => {
     const found = walk(page.spec.render(h.view, {})).find((node) => node.kind === "settingsRow" && node.props.id === id)
     assert.ok(found, "row exists: " + id)
@@ -1874,7 +1940,9 @@ test("working frame beam follows the routed session and its settings", async () 
   control("beamPreview").props.onChange({ checked: true })
   assert.ok(activeShader())
   const reset = find(page.spec.render(h.view, {}), (node) => node.kind === "button" && node.props.text === vi["settings.reset"])
-  reset.props.onPress({})
+  h.state.confirm = true
+  await reset.props.onPress({})
+  await flush()
   assert.equal(activeShader(), undefined, "reset ends preview")
   assert.equal(h.stores.beamPalette.Get(), "gemini")
   assert.equal(h.stores.beamSpeed.Get(), 100)
@@ -2223,7 +2291,9 @@ test("speed gauge follows routed session speed and opens the session popover", a
   h.stores.speed.Set(false)
   const page = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
   const reset = find(page.spec.render(h.view, {}), (node: any) => node.kind === "button" && node.props.text === vi["settings.reset"])
-  reset.props.onPress({})
+  h.state.confirm = true
+  await reset.props.onPress({})
+  await flush()
   assert.equal(h.stores.speed.Get(), true)
 })
 
@@ -2563,6 +2633,11 @@ test("background image layer resolves workspace paths, URLs and respects opacity
   // URLs and data URLs always go through Images.Load; failed images render nothing.
   h.stores.bgImage.Set("https://example.com/bg.png")
   assert.deepEqual(find(render(), (node) => node.kind === "image").props.image, { image: "load:https://example.com/bg.png" })
+  assert.equal(h.state.imageSizes.at(-1), 2560)
+  h.stores.lightMode.Set(true)
+  render()
+  assert.equal(h.state.imageSizes.at(-1), 1280, "light mode decodes background images at half size")
+  h.stores.lightMode.Set(false)
   h.stores.bgImage.Set("data:image/png;base64,AAAA")
   assert.deepEqual(find(render(), (node) => node.kind === "image").props.image, { image: "load:data:image/png;base64,AAAA" })
   h.state.bgImageFailed = true
@@ -2695,4 +2770,68 @@ test("today cost and the 14-day chart follow message-level daily stats", async (
   assert.ok(todayTexts.filter((text) => text === "$3.22").length >= 2, "Today tile and total cost agree")
   assert.equal(todayTexts.filter((text) => text === "950").length >= 1, true, "Today filter uses message-level tokens")
   assert.equal(todayTexts.includes(vi["overview.byProvider"]), false)
+})
+
+test("budget chips, light mode and a hidden window pause expensive effects", async () => {
+  const h = harness([makeSession({ id: "s1", cost: 8, time: { created: NOW, updated: NOW } })])
+  h.state.sessions.set("s1", { id: "s1", title: "Work", serverId: "local", directory: "D:/proj", version: 1 })
+  h.state.routed = { id: "s1", busy: true, status: "busy", version: 1 }
+  setup(h.ctx)
+  await flush()
+
+  const workspace = contribution(h, "slot", (spec: any) => spec.id === "composer-workspace-progress")
+  const render = () => workspace.spec.render(h.view, { sessionId: "s1" })
+  assert.ok(!texts(render()).some((text: string) => text.includes(vi["budget.day"])), "budget is off by default")
+
+  h.stores.budgetDaily.Set(10)
+  assert.ok(texts(render()).some((text: string) => text.includes(vi["budget.day"]) && text.includes("80%")), "80% warns near the composer")
+  h.stores.budgetDaily.Set(8)
+  const over = find(render(), (node) => node.kind === "row" && node.props?.key === "budget-day")
+  assert.ok(over, "100% shows the over-budget chip")
+  assert.equal(find(over, (node) => node.kind === "text").props.color, "status-danger")
+  h.stores.budgetDaily.Set(0)
+  h.stores.budgetMonthly.Set(10)
+  assert.ok(texts(render()).some((text: string) => text.includes(vi["budget.month"])), "monthly budget uses this month's cost")
+  h.stores.budgetMonthly.Set(0)
+  assert.ok(!texts(render()).some((text: string) => text.includes(vi["budget.day"]) || text.includes(vi["budget.month"])))
+
+  const activeShader = () => h.log.contributions.find((item: any) => item.kind === "windowShader")
+  assert.ok(activeShader())
+  h.stores.lightMode.Set(true)
+  assert.equal(activeShader(), undefined, "light mode withdraws the beam")
+  h.stores.lightMode.Set(false)
+  assert.ok(activeShader())
+  h.state.visibility.Fire(false)
+  assert.equal(activeShader(), undefined, "hidden window withdraws the beam")
+  h.state.visibility.Fire(true)
+  assert.ok(activeShader(), "showing the window restores the beam")
+})
+
+test("history search can be stopped mid-run", async () => {
+  const first = Array.from({ length: 10 }, (_, index) => makeSession({ id: `s${index}`, title: `Session ${index}`, time: { created: NOW, updated: NOW } }))
+  const h = harness(first)
+  h.state.routed = { id: "current", serverId: h.state.server }
+  setup(h.ctx)
+  await flush()
+  const requests: string[] = []
+  let release: ((value: any) => void) | undefined
+  h.state.respond = (path: string) => {
+    requests.push(path)
+    return new Promise((resolve) => { release = resolve })
+  }
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "current" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  find(render(), (node) => node.props?.key === "history-search").props.editor.SetText("needle")
+  find(render(), (node) => node.props?.text === vi["history.run"]).props.onPress({})
+  await flush()
+  const progress = find(render(), (node) => node.kind === "text" && String(node.text).includes("0/10"))
+  assert.ok(progress, "progress counter is shown while searching")
+  find(render(), (node) => node.kind === "button" && node.props.text === vi["history.stop"]).props.onPress({})
+  assert.ok(find(render(), (node) => node.props?.text === vi["history.run"]), "search returns to the run button")
+  release!({ ok: true, json: { data: [{ id: "m1", type: "user", text: "Needle" }] } })
+  await flush()
+  await flush()
+  assert.equal(requests.length, 1, "no further pages are requested after stopping")
+  assert.ok(!find(render(), (node) => node.kind === "button" && node.props.text === vi["history.more"]), "stopped search does not offer more pages")
 })

@@ -178,7 +178,13 @@ export function createSearch(wb: Workbench) {
   }
 
   type HistoryGroup = { session: RawSession; hits: SearchHit[]; matches: AsyncGenerator<SearchHit>; done: boolean; loading: boolean }
-  let historySearch: { server: string; sessions: RawSession[]; offset: number; loading: boolean; failures: number; groups: HistoryGroup[] } | null = null
+  let historySearch: { server: string; sessions: RawSession[]; offset: number; scanned: number; loading: boolean; cancelled: boolean; failures: number; groups: HistoryGroup[] } | null = null
+  function cancelHistorySearch(): void {
+    if (!historySearch || !historySearch.loading) return
+    historySearch.cancelled = true
+    historySearch.loading = false
+    changed.Fire()
+  }
   let pendingHistoryJump: { id: string; serverId: string; messageId: string } | null = null
   historyEditor.Changed.Connect(() => { historySearch = null; changed.Fire() })
   Servers.Changed.Connect(() => { historySearch = null; pendingHistoryJump = null; changed.Fire() })
@@ -194,11 +200,11 @@ export function createSearch(wb: Workbench) {
     const query = historyEditor.Text().replace(/\s+/g, " ").trim().toLowerCase()
     const state = historySearch?.server === server ? historySearch : null
     async function loadMatches(search: NonNullable<typeof historySearch>, group: HistoryGroup): Promise<void> {
-      if (historySearch !== search || group.loading || group.done) return
+      if (historySearch !== search || search.cancelled || group.loading || group.done) return
       group.loading = true
       changed.Fire()
       try {
-        for (let count = 0; count < 5 && historySearch === search; count++) {
+        for (let count = 0; count < 5 && historySearch === search && !search.cancelled; count++) {
           const next = await group.matches.next()
           if (next.done) { group.done = true; break }
           group.hits.push(next.value)
@@ -214,11 +220,12 @@ export function createSearch(wb: Workbench) {
     async function run(more = false): Promise<void> {
       if (!server || !query || !recent.length || historySearch?.loading) return
       if (more && (!state || historySearch !== state)) return
-      const search = more && state ? state : { server, sessions: recent, offset: 0, loading: false, failures: 0, groups: [] as HistoryGroup[] }
+      const search = more && state ? state : { server, sessions: recent, offset: 0, scanned: 0, loading: false, cancelled: false, failures: 0, groups: [] as HistoryGroup[] }
       historySearch = search
+      search.cancelled = false
       search.loading = true
       changed.Fire()
-      const current = () => historySearch === search && Servers.Current() === server
+      const current = () => historySearch === search && !search.cancelled && Servers.Current() === server
       const batch = search.sessions.slice(search.offset, search.offset + 10)
       for (const session of batch) {
         if (!current()) return
@@ -233,7 +240,9 @@ export function createSearch(wb: Workbench) {
         const group: HistoryGroup = { session, hits: [], matches: matches(), done: false, loading: false }
         search.groups.push(group)
         await loadMatches(search, group)
+        search.scanned++
       }
+      if (search.cancelled) return
       search.offset += batch.length
       search.loading = false
       if (current()) changed.Fire()
@@ -242,14 +251,24 @@ export function createSearch(wb: Workbench) {
       ui.field({ key: "history-search", editor: historyEditor, w: "full", size: "small", clearable: true,
         label: T("history.title"), placeholder: T("history.title"), onSubmit: view.Handler(() => { void run() }) }),
       ui.text(T("history.scope"), { size: 11, color: "text-weak", wrap: true }),
-      ui.button({ text: T(state?.loading ? "outline.searching" : "history.run"), size: "small", variant: "outline",
-        disabled: !query || !server || !recent.length || !!state?.loading, onPress: view.Handler(() => { void run() }) }),
-      state && !state.loading && state.offset < state.sessions.length ? ui.button({
+      state?.loading
+        ? ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
+            ui.button({ text: T("history.stop"), size: "small", variant: "ghost",
+              onPress: view.Handler(() => cancelHistorySearch()) }),
+            ui.text(T("history.progress", { done: state.scanned, total: state.sessions.length }), { size: 11, color: "text-weak", tabular: true }),
+          ])
+        : ui.button({ text: T("history.run"), size: "small", variant: "outline",
+          disabled: !query || !server || !recent.length, onPress: view.Handler(() => { void run() }) }),
+      state && !state.loading && !state.cancelled && state.offset < state.sessions.length ? ui.button({
         text: T("history.more"), size: "small", variant: "outline", onPress: view.Handler(() => { void run(true) }),
       }) : null,
       state && !state.loading && state.failures ? ui.text(T("history.partial"), { size: 12, color: "status-warning", wrap: true }) : null,
       state && !state.loading && !state.groups.some((group) => group.hits.length) && !state.failures ? ui.text(T("history.empty"), { size: 12, color: "text-weak" }) : null,
       ...(state ? state.groups.filter((group) => group.hits.length).map((group) => ui.col({ key: group.session.id, w: "full", gap: 4 }, [
+        ui.row({ w: "full", gap: 6, align: "center" }, [
+          ui.text(group.session.title || group.session.id, { size: 12, weight: "semibold", color: "text-base", grow: 1, shrink: true, truncate: true }),
+          ui.text(T("history.hits", { count: group.hits.length }), { size: 11, color: "text-weaker", tabular: true }),
+        ]),
         ...group.hits.map((hit) => ui.row({
           key: hit.messageId + ":" + (hit.terminalLabel ?? hit.role),
           w: "full", align: "center", gap: 8, pad: 6, radius: 6,
@@ -300,7 +319,7 @@ export function createSearch(wb: Workbench) {
       changed.Fire()
     }
   }
-  return { sessionOutline, historySearchCard, copyConversation, jumpToMessage, isExporting: () => exportingConversation, clearHistorySearch: () => { historySearch = null } }
+  return { sessionOutline, historySearchCard, copyConversation, jumpToMessage, cancelHistorySearch, isExporting: () => exportingConversation, clearHistorySearch: () => { historySearch = null } }
 }
 
 export type Search = ReturnType<typeof createSearch>

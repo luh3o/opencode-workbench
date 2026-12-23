@@ -24,6 +24,18 @@
 
 *Overview in OpenCode Desktop. Cost figures are hidden in the screenshots.*
 
+## What's new
+
+- **Cost budgets:** set daily or monthly budgets in USD (0 turns them off); a yellow chip appears at 80% and a red chip at 100% near the composer.
+- **Light mode:** turns off the animated beam and shrinks background images; effects also pause while the window is hidden.
+- **Background session notifications:** get a system notification when a session you are not viewing finishes.
+- **Report export:** export the current overview as CSV or Markdown.
+- **Richer charts:** switch the 14-day chart between cost and tokens, and compare the last 7 days with the week before.
+- **Easier search:** stop a history search mid-run, see its progress and the match count for each session.
+- **Convenient Git:** copy a branch name or worktree path, and open a draft session in any worktree.
+- **Fuller terminal UI:** today's cost, the token breakdown, and sessions that are running or waiting.
+- **Cleaner settings:** grouped by purpose, a header shortcut to the usage dashboard, and a confirmation before restoring defaults.
+
 ## Install on Windows
 
 You’ll need Git, PowerShell and OpenCode. For Desktop features, use a build with support for the experimental GUI plugin contract 1.22.
@@ -48,17 +60,18 @@ If you're upgrading from the first Workbench build, use **Copy settings JSON** b
 
 ## Use Workbench
 
-- **Desktop settings.** Click the sliders icon at the top right to open Workbench settings, grouped into **Appearance & tables**, **Effects** and **More**. The appearance group holds **Panel density** (Comfortable or Compact), **Summary cards** (the Today card in the sidebar) and **Background image**.
+- **Desktop settings.** Click the sliders icon at the top right to open Workbench settings, grouped into **Appearance & tables** (panel density, summary cards, background image and opacity), **Composer & conversation** (context ring, stats under messages, speed), **Performance & alerts** (light mode, notifications, daily and monthly budgets) and **Beam effect**. The header button opens the usage dashboard directly, and **Restore defaults** asks for confirmation first.
 - **Themes.** Pick one of six Workbench themes in **Settings › Appearance**: Ocean, Sunset, Midnight, Matcha, Rose and Lavender, each with light and dark variants.
 - **Background image.** In **Workbench settings → Appearance & tables**, click **Choose image…** to open the system file picker (PNG, JPG, WebP, GIF, BMP, SVG). OpenCode's sandbox only lets plugins read files inside the current workspace, so the chosen image must live in the project folder; it is then copied into the plugin's data folder (about 3 MB max) and stays after a restart, while settings only keep a short reference; exporting settings embeds the image as a data URL. Files outside the workspace are refused with a clear message — copy them into the project folder or use **Paste URL…**, which accepts an `http(s)` image URL, a `data:image/...` URL, or a workspace-relative path (for example `assets/bg.jpg`). The image covers the window; adjust **Background opacity** between 5% and 80% (default 15%) and click **Remove image** to turn it off.
 - **At a glance.** Click the Workbench button in the title bar for a quick summary of spend, tokens, sessions and running or waiting work in the selected range. The app badge counts background sessions that finished while you were away until you open them.
+- **Lighter & alerts.** In Workbench settings, **Light mode** turns off the animated beam and shrinks background images to cut memory use; the beam also pauses while the window is hidden. **Notify when a background session finishes** shows a system notification for sessions you are not viewing. Set a **daily** or **monthly budget** (USD, 0 turns it off) to get a yellow chip at 80% and a red chip at 100% near the composer.
 - **Desktop usage dashboard.** Enter `/workbench` in the composer or choose **Workbench: Open usage panel** from the command palette. The panel has **Session**, **Overview** and **Activity** tabs.
-- **Overview.** Filter by Today, 7 days, 30 days or all time, review totals, a **Today** cost tile, the 14-day cost chart, and usage by project, provider and agent. Today's cost, the Today card and the chart use OpenCode's message-level session stats, so a conversation spanning several days is charged to the day each step happened. Expand a project to see its usage and open a recent session. Search recent conversations across sessions, including terminal commands and output, loading older sessions and more matches on demand.
+- **Overview.** Filter by Today, 7 days, 30 days or all time, review totals, a **Today** cost tile, the 14-day cost chart, and usage by project, provider and agent. Today's cost, the Today card and the chart use OpenCode's message-level session stats, so a conversation spanning several days is charged to the day each step happened. Expand a project to see its usage and open a recent session. Search recent conversations across sessions, including terminal commands and output, loading older sessions and more matches on demand, with a **Stop searching** button, progress and match counts. Switch the 14-day chart between cost and tokens, compare the last 7 days with the week before, and export the current view as **CSV** or **Markdown**.
 - **Activity.** Find running sessions and child sessions, requests awaiting permission or input, recently completed sessions and the latest errors.
-- **Session details.** Open the conversation outline to jump to a prompt, search prompts and replies, or search the full conversation. Sort recent turns by cost, filter by model, time range or errors, or copy the conversation as Markdown. Expand **Git branches** to see the current branch, filter branches, list project worktrees, read workspace changes and click a file to view its read-only diff. The composer shows the workspace, Git branch, checklist progress (hidden once all tasks are done) and OpenCode Go limits when applicable.
-- **Desktop border effects.** In Workbench settings, open **Effects** to choose the area, palette (Gemini, Aurora, Colorful, Neon, Pastel, Ember, Ice), style (Circling or Breathe), speed and thickness. Toggle **Preview** to try it.
+- **Session details.** Open the conversation outline to jump to a prompt, search prompts and replies, or search the full conversation. Sort recent turns by cost, filter by model, time range or errors, or copy the conversation as Markdown. Expand **Git branches** to see the current branch, filter branches, copy a branch name, list project worktrees with **Copy** and **Open draft session**, read workspace changes and click a file to view its read-only diff. The composer shows the workspace, Git branch, checklist progress (hidden once all tasks are done) and OpenCode Go limits when applicable.
+- **Desktop border effects.** In Workbench settings, open **Beam effect** to choose the area, palette (Gemini, Aurora, Colorful, Neon, Pastel, Ember, Ice), style (Circling or Breathe), speed and thickness. Toggle **Preview** to try it.
 - **Messages & overview.** Below each message, colored chips summarize input/output tokens, reasoning, cache, cost and steps. The session header stays native, so OpenCode's own context button is unchanged. The Overview tab adds a cache reuse ring and a colored cache tile.
-- **Terminal UI.** Enter `/workbench` or `/usage` to open the usage page. The terminal UI displays statistics in Vietnamese.
+- **Terminal UI.** Enter `/workbench` or `/usage` to open the usage page. It shows today's cost, the token breakdown (input, output, reasoning, cache read and write), running or waiting sessions, and the existing totals and charts. The terminal UI displays statistics in Vietnamese.
 
 The Desktop context ring uses green below 50% used, orange from 50% and red from 90%. Speed is orange below 25 tok/s, uses the theme's foreground color from 25 to under 60 tok/s, and is green from 60 tok/s. Speed is an estimate based on recent session telemetry and appears once data is available. The animated border is a Desktop feature and follows the reduced-motion setting.
 

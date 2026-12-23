@@ -12,10 +12,11 @@ import { registerThemes } from "./themes.ts"
 
 export default plugin.defineWindow((ctx) => {
   const wb = createWorkbench(ctx)
-  const { Server, Servers, Sessions, Models, Layout, I18n, App } = ctx.services
+  const { Server, Servers, Sessions, Models, Layout, I18n, App, Notifications } = ctx.services
   const {
     changed, T, modelName, activityKey, failures, liveFailureMessages, failureKey,
     pillOn, footerOn, speedOn, beamOn, beamPalette, beamSpeed, beamThickness, beamTarget, beamStyle,
+    lightMode, notifyDone, budgetDaily, budgetMonthly,
     bgImage, bgOpacity,
   } = wb
 
@@ -39,10 +40,26 @@ export default plugin.defineWindow((ctx) => {
       const key = activityKey(completed)
       const routed = Sessions.Routed()
       if (!routed || activityKey(routed) !== key) {
+        const alreadyUnread = overview.unreadCompletions.has(key)
         overview.unreadCompletions.delete(key)
         overview.unreadCompletions.set(key, completed)
         overview.syncUnreadBadge()
         changed.Fire()
+        if (!alreadyUnread && notifyDone.Get() && Notifications && typeof Notifications.Notify === "function") {
+          try {
+            Notifications.Notify({
+              id: "workbench-done:" + key,
+              title: T("notify.title"),
+              body: T("notify.body", { title: completed.title }),
+              sessionId: id,
+              server: ev.serverId,
+              variant: "default",
+              sound: true,
+            })
+          } catch {
+            // Notifications are best-effort; a host without them must not break the event handler.
+          }
+        }
       }
     }
     if (type === "session.deleted" && id) {
@@ -118,6 +135,13 @@ export default plugin.defineWindow((ctx) => {
       changed.Fire()
     })
   }
+  lightMode.Changed.Connect(() => {
+    if (lightMode.Get() && wb.beam.preview) wb.setBeamPreview(false)
+    wb.syncBeam()
+    wb.invalidateBgImage()
+    changed.Fire()
+  })
+  for (const store of [notifyDone, budgetDaily, budgetMonthly]) store.Changed.Connect(() => changed.Fire())
   bgImage.Changed.Connect(() => changed.Fire())
   bgOpacity.Changed.Connect(() => changed.Fire())
   if (App && App.ReducedMotionChanged) {
@@ -161,6 +185,7 @@ export default plugin.defineWindow((ctx) => {
         icon: "sliders",
         entries: settings.entries(),
         render: (view) => settings.render(view),
+        renderActions: (view) => settings.renderActions(view),
       }),
       ctx.AddCommand({
         id: "usage",

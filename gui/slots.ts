@@ -1,12 +1,13 @@
 import ui from "@opencode/ui"
 import type { Workbench } from "./workbench.ts"
-import { BG_DEFAULT_OPACITY, BG_OPACITY_MAX, BG_OPACITY_MIN, isBgImageRef } from "./workbench.ts"
+import { BG_DEFAULT_OPACITY, BG_OPACITY_MAX, BG_OPACITY_MIN, bgImageMaxSize, isBgImageRef } from "./workbench.ts"
 import type { Overview } from "./overview.ts"
 import type { Speed } from "./speed.ts"
 import type { Git } from "./git.ts"
 import type { VcsInfo } from "./git.ts"
 import type { Turns } from "./turns.ts"
 import {
+  budgetState,
   cacheHitRate,
   fmtCost,
   fmtPct,
@@ -23,8 +24,9 @@ export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Sp
   const {
     changed, dataChanged, T, statRow, statChip, popoverCard, sessionServer, contextInfo, contextStats, toneFor,
     usageQuota, quotaWindows, quotaText, pillOn, footerOn, speedOn, summaryCards, bgImage, bgOpacity, resolveBgImage, bgImageLoadVersion,
+    budgetDaily, budgetMonthly, lightMode,
   } = wb
-  const { currentOverview, loadOverview, overviews, buildSummary, todaySummary, unreadCompletions } = deps.overview
+  const { currentOverview, loadOverview, overviews, buildSummary, todaySummary, monthSummary, unreadCompletions } = deps.overview
   const { speedSummaryFor, speedErrorFor } = deps.speed
   const { gitResource } = deps.git
   const { recentTurns } = deps.turns
@@ -157,6 +159,8 @@ export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Sp
     id: "composer-workspace-progress",
     at: "composer.before",
     render: (_view, props) => {
+      changed.Version()
+      dataChanged.Version()
       if (!props.sessionId) return null
       const session = Sessions.Get(props.sessionId)
       if (!session) return null
@@ -169,7 +173,20 @@ export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Sp
       const go = usageQuota(directory, session.serverId).json?.data?.go
       const warning = go && quotaWindows.filter((key) => go[key]?.limited || go[key]?.percent >= 90)
         .sort((a, b) => Number(go[b].limited) - Number(go[a].limited) || go[b].percent - go[a].percent)[0]
-      if (!directory && !activeProgress && !warning) return null
+      const budgetChips: UiNode[] = []
+      const addBudget = (id: string, label: string, spent: number, limit: number) => {
+        const state = budgetState(spent, limit)
+        if (!state || state.level === "ok") return
+        const color = state.level === "over" ? "status-danger" : "status-warning"
+        budgetChips.push(ui.row({ key: "budget-" + id, gap: 5, align: "center", px: 8, py: 3, radius: 8, fill: "surface-1", border: "border-weak", borderWidth: 1 }, [
+          ui.icon("alert", { size: 12, color }),
+          ui.text(T("budget.line", { label: T("budget." + label), percent: fmtPct(state.ratio), spent: fmtCost(spent), limit: fmtCost(limit) }),
+            { size: 11, color, wrap: true }),
+        ]))
+      }
+      addBudget("day", "day", todaySummary()?.cost ?? 0, budgetDaily.Get())
+      addBudget("month", "month", monthSummary()?.cost ?? 0, budgetMonthly.Get())
+      if (!directory && !activeProgress && !warning && !budgetChips.length) return null
       const pill = { gap: 5, align: "center" as const, px: 8, py: 3, radius: 8, fill: "surface-1" as const, border: "border-weak" as const, borderWidth: 1 }
       return ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [
         directory ? ui.row({ key: "workspace", ...pill }, [
@@ -190,6 +207,7 @@ export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Sp
           ui.text([T("quota.title"), T("quota." + warning), quotaText(go[warning])].join(" · "),
             { size: 11, color: "status-warning", wrap: true }),
         ]) : null,
+        ...budgetChips,
       ])
     },
   })
@@ -379,6 +397,7 @@ export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Sp
       if (!src) return null
       bgImageLoadVersion()
       const opacity = Math.min(BG_OPACITY_MAX, Math.max(BG_OPACITY_MIN, Number(bgOpacity.Get()) || BG_DEFAULT_OPACITY)) / 100
+      const maxSize = bgImageMaxSize(lightMode.Get())
       let image = null
       if (isBgImageRef(src)) {
         image = resolveBgImage(src)
@@ -388,12 +407,12 @@ export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Sp
         try {
           let workspaceImage = null
           try {
-            const candidate = !isUrl && Images.LoadWorkspace ? Images.LoadWorkspace(src, { maxSize: 2560 }) : null
+            const candidate = !isUrl && Images.LoadWorkspace ? Images.LoadWorkspace(src, { maxSize }) : null
             if (candidate && !(Images.State && Images.State(candidate).status === "failed")) workspaceImage = candidate
           } catch {
             workspaceImage = null
           }
-          image = workspaceImage || Images.Load(src, { maxSize: 2560 })
+          image = workspaceImage || Images.Load(src, { maxSize })
         } catch {
           return null
         }

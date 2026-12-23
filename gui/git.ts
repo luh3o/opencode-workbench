@@ -7,8 +7,16 @@ export type GitFile = { file: string; additions?: number; deletions?: number; st
 export type FileDiff = { file: string; patch?: string; additions?: number; deletions?: number; status?: string; more?: boolean }
 
 export function createGit(wb: Workbench, hooks: { onBranchUpdated?: () => void }) {
-  const { Server, Sessions, I18n } = wb.ctx.services
-  const { changed, T, statRow } = wb
+  const { Server, Sessions, I18n, System, Toast, Tabs } = wb.ctx.services
+  const { changed, T } = wb
+  const copyText = (text: string, messageKey: string): void => {
+    try {
+      System.CopyText(text)
+      Toast.Success(T(messageKey))
+    } catch {
+      // Clipboard failures leave the list usable.
+    }
+  }
   let branchVersion = 0
   const branchSearch = wb.ctx.CreateEditor()
   let branchListOpen = false
@@ -35,7 +43,7 @@ export function createGit(wb: Workbench, hooks: { onBranchUpdated?: () => void }
     return branchVersion + ":" + session.version
   }
 
-  function worktreeList(session: Session, resource: Resource<ProjectWorktrees>): UiNode {
+  function worktreeList(view: View, session: Session, resource: Resource<ProjectWorktrees>): UiNode {
     const normalize = (path: string) => {
       const windows = /^[a-z]:|^[\\/]{2}/i.test(path)
       const value = windows ? path.replace(/\\/g, "/").toLowerCase() : path
@@ -55,9 +63,23 @@ export function createGit(wb: Workbench, hooks: { onBranchUpdated?: () => void }
       ui.text(T("git.worktrees"), { size: 12, weight: "semibold" }),
       resource.status !== "ready" ? ui.text(T(resource.status === "loading" ? "git.worktreesLoading" : "git.worktreesUnavailable"),
         { size: 12, color: "text-weak", wrap: true }) : null,
-      ...[...directories].map(([key, directory]) => ui.row({ key, w: "full", align: "center", gap: 8 }, [
+      ...[...directories].map(([key, directory]) => ui.row({ key, w: "full", align: "center", gap: 6, wrap: true }, [
         ui.text(directory, { size: 12, grow: 1, shrink: true, truncate: true, help: directory }),
         key === current ? ui.badge({ text: T("git.currentWorktree"), variant: "neutral" }) : null,
+        ui.button({
+          text: T("git.copy"), size: "small", variant: "ghost",
+          onPress: view.Handler(() => copyText(directory, "git.pathCopied")),
+        }),
+        ui.button({
+          text: T("git.openSession"), size: "small", variant: "outline",
+          onPress: view.Handler(() => {
+            try {
+              Tabs.Open({ directory, server: session.serverId, focus: true })
+            } catch {
+              // Opening a draft is best-effort when the host does not support draft tabs.
+            }
+          }),
+        }),
       ])),
     ])
   }
@@ -135,8 +157,15 @@ export function createGit(wb: Workbench, hooks: { onBranchUpdated?: () => void }
         label: T("git.search"), placeholder: T("git.search") }),
       !filtered.length ? ui.text(T(branches?.status === "loading" ? "git.loading" : branches?.status === "error" ? "git.unavailable" : query ? "git.noMatches" : "git.empty"),
         { size: 12, color: "text-weak", wrap: true }) : null,
-      ...filtered.map((name) => statRow(name, name === current ? T("git.current") : "")),
-      worktrees ? worktreeList(session, worktrees) : null,
+      ...filtered.map((name) => ui.row({ key: name, w: "full", align: "center", gap: 6 }, [
+        ui.text(name, { size: 12, color: "text-base", grow: 1, shrink: true, truncate: true, help: name }),
+        name === current ? ui.text(T("git.current"), { size: 11, color: "text-weak" }) : null,
+        ui.button({
+          text: T("git.copy"), size: "small", variant: "ghost",
+          onPress: view.Handler(() => copyText(name, "git.copied")),
+        }),
+      ])),
+      worktrees ? worktreeList(view, session, worktrees) : null,
       ...(status ? fileStatus(view, session, status, diff) : []),
     ] : [])
   }

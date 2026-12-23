@@ -54,6 +54,22 @@ name = "summaryCards"
 scope = "global"
 
 [[stores]]
+name = "lightMode"
+scope = "global"
+
+[[stores]]
+name = "notifyDone"
+scope = "global"
+
+[[stores]]
+name = "budgetDaily"
+scope = "global"
+
+[[stores]]
+name = "budgetMonthly"
+scope = "global"
+
+[[stores]]
 name = "bgImage"
 scope = "global"
 
@@ -161,3 +177,31 @@ page = "workbench"
 title = "Xem thử viền sáng"
 description = "Bật viền sáng để xem trước ngay cả khi không xử lý."
 keywords = "workbench beam preview"
+
+[[settings_search]]
+id = "lightMode"
+page = "workbench"
+title = "Chế độ nhẹ"
+description = "Tắt viền sáng động và giảm cỡ ảnh nền để máy chạy nhẹ hơn. Hiệu ứng tự dừng khi cửa sổ bị ẩn."
+keywords = "workbench light mode nhe performance lag gpu"
+
+[[settings_search]]
+id = "notifyDone"
+page = "workbench"
+title = "Báo khi phiên nền xong"
+description = "Hiện thông báo hệ thống khi một phiên không đang mở chạy xong."
+keywords = "workbench notify notification background done sound"
+
+[[settings_search]]
+id = "budgetDaily"
+page = "workbench"
+title = "Ngân sách mỗi ngày"
+description = "Cảnh báo gần ô nhập khi chi phí hôm nay chạm 80% hoặc 100% mức này (USD). 0 là tắt."
+keywords = "workbench budget daily cost limit warning"
+
+[[settings_search]]
+id = "budgetMonthly"
+page = "workbench"
+title = "Ngân sách mỗi tháng"
+description = "Cảnh báo gần ô nhập khi chi phí tháng này chạm 80% hoặc 100% mức này (USD). 0 là tắt."
+keywords = "workbench budget monthly cost limit warning"

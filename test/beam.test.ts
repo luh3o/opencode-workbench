@@ -118,4 +118,5 @@ test("manifest declares the shader capability, beam stores and search entries", 
   assert.match(shader, /rune_sample_srgb\(in\.uv\)/)
   assert.match(shader, /let output_alpha = alpha \+ background_alpha;/, "the beam stays visible over transparent timeline pixels")
   assert.match(shader, /1\.0 - smoothstep\(-0\.2 \* thickness/, "reversed smoothstep edges rewritten")
+  assert.match(shader, /if \(sd < -27\.0 \* thickness\)/, "frame interior skips the beam math")
 })

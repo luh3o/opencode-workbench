@@ -695,3 +695,104 @@ export function fmtDuration(ms: number | null | undefined): string {
   const rest = minutes % 60
   return hours + "h " + (rest < 10 ? "0" + rest : String(rest)) + "m"
 }
+
+// ---------------------------------------------------------------------------
+// Budgets and reports
+// ---------------------------------------------------------------------------
+
+export type BudgetLevel = "ok" | "warn" | "over"
+
+/** Spend against a USD limit; null when the limit is off (0 or invalid). */
+export function budgetState(spent: number, limit: number): { ratio: number; level: BudgetLevel } | null {
+  const cap = Number(limit)
+  if (!isFinite(cap) || cap <= 0) return null
+  const used = isFinite(spent) && spent > 0 ? spent : 0
+  const ratio = used / cap
+  return { ratio, level: ratio >= 1 ? "over" : ratio >= 0.8 ? "warn" : "ok" }
+}
+
+function csvCell(value: unknown): string {
+  const text = String(value ?? "")
+  return /[",\n\r]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text
+}
+
+function csvNumber(value: number, digits = 6): string {
+  if (!isFinite(value) || value === 0) return "0"
+  return String(Math.round(value * Math.pow(10, digits)) / Math.pow(10, digits))
+}
+
+/** One tidy CSV: totals, usage rows by model/provider/agent/project, then the 14-day cost series. */
+export function summaryCsv(summary: Summary): string {
+  const rows: (string | number)[][] = [["section", "key", "sessions", "cost_usd", "tokens", "cache_hit_percent"]]
+  const usageRow = (section: string, key: string, sessions: number, cost: number, usage: Usage, cacheHit: number) =>
+    [section, key, sessions, csvNumber(cost), csvNumber(totalTokens(usage)), csvNumber(cacheHit * 100, 1)]
+  rows.push(usageRow("total", "", summary.count, summary.cost, summary.usage, summary.cacheHit))
+  for (const row of summary.models) rows.push(usageRow("model", row.name, row.sessions, row.cost, row.usage, row.cacheHit))
+  for (const row of summary.providers) rows.push(usageRow("provider", row.name, row.sessions, row.cost, row.usage, row.cacheHit))
+  for (const row of summary.agents) rows.push(usageRow("agent", row.name, row.sessions, row.cost, row.usage, row.cacheHit))
+  for (const row of summary.projects) rows.push(usageRow("project", row.key, row.sessions.length, row.cost, row.usage, cacheHitRate(row.usage)))
+  for (let i = 0; i < summary.daily.labels.length; i++) {
+    rows.push(["day", summary.daily.labels[i], "", csvNumber(summary.daily.values[i] || 0), "", ""])
+  }
+  return rows.map((row) => row.map(csvCell).join(",")).join("\n") + "\n"
+}
+
+export type ReportLabels = {
+  title: string
+  generated: string
+  total: string
+  sessions: string
+  cost: string
+  tokens: string
+  cache: string
+  byModel: string
+  byProvider: string
+  byAgent: string
+  byProject: string
+  daily: string
+  day: string
+  name: string
+}
+
+/** Markdown report: totals, usage tables and the 14-day cost list. */
+export function summaryMarkdown(summary: Summary, labels: ReportLabels, scope: string, generated: string): string {
+  const cell = (value: unknown) => String(value ?? "").replace(/\|/g, "\\|").replace(/\r?\n/g, " ")
+  const table = (rows: string[][]) => [
+    "| " + rows[0].map(cell).join(" | ") + " |",
+    "| " + rows[0].map(() => "---").join(" | ") + " |",
+    ...rows.slice(1).map((row) => "| " + row.map(cell).join(" | ") + " |"),
+  ]
+  const usageTable = (list: { name: string; sessions: number; cost: number; usage: Usage; cacheHit: number }[]) =>
+    table([
+      [labels.name, labels.sessions, labels.cost, labels.tokens, labels.cache],
+      ...list.map((row) => [row.name, String(row.sessions), fmtCost(row.cost), fmtTokens(totalTokens(row.usage)), fmtPct(row.cacheHit)]),
+    ])
+  const out = [
+    "# " + labels.title,
+    "",
+    scope + " · " + labels.generated + ": " + generated,
+    "",
+    "## " + labels.total,
+    "",
+    "- " + labels.sessions + ": " + summary.count,
+    "- " + labels.cost + ": " + fmtCost(summary.cost),
+    "- " + labels.tokens + ": " + fmtTokens(totalTokens(summary.usage)),
+    "- " + labels.cache + ": " + fmtPct(summary.cacheHit),
+  ]
+  if (summary.models.length) out.push("", "## " + labels.byModel, "", ...usageTable(summary.models))
+  if (summary.providers.length) out.push("", "## " + labels.byProvider, "", ...usageTable(summary.providers))
+  if (summary.agents.length) out.push("", "## " + labels.byAgent, "", ...usageTable(summary.agents))
+  if (summary.projects.length) {
+    out.push("", "## " + labels.byProject, "", ...table([
+      [labels.name, labels.sessions, labels.cost, labels.tokens],
+      ...summary.projects.map((row) => [row.key, String(row.sessions.length), fmtCost(row.cost), fmtTokens(totalTokens(row.usage))]),
+    ]))
+  }
+  if (summary.daily.labels.length) {
+    out.push("", "## " + labels.daily, "", ...table([
+      [labels.day, labels.cost],
+      ...summary.daily.labels.map((label, i) => [label, fmtCost(summary.daily.values[i] || 0)]),
+    ]))
+  }
+  return out.join("\n") + "\n"
+}
