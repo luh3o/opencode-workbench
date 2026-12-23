@@ -255,21 +255,24 @@ test("TUI setup registers route, slots and command; page and pill render with re
   page.dispose()
   assert.equal(h.handlers.get("session.usage.updated")?.size || 0, 0)
 
-  // r cycles the range: all -> 7d -> 30d -> all
+  // r cycles the range: all -> today -> 7d -> 30d -> all
   h.layers[1].commands[0].run()
+  const todayRoot = renderInRoot(() => h.routes[0].render({}))
+  assert.match(collectText(todayRoot.value).join(" | "), /\[hôm nay\]/)
+  h.layers[2].commands[0].run()
   const week = renderInRoot(() => h.routes[0].render({}))
   const weekText = collectText(week.value).join(" | ")
   assert.match(weekText, /ngoài bộ lọc/)
   assert.match(weekText, /\[7 ngày\]/)
   assert.match(weekText, /Chi phí \| \$2\.00/)
   assert.doesNotMatch(weekText, /\$12\.00/)
-  h.layers[2].commands[0].run()
+  h.layers[3].commands[0].run()
   const month = renderInRoot(() => h.routes[0].render({}))
   assert.match(collectText(month.value).join(" | "), /\[30 ngày\]/)
-  h.layers[3].commands[0].run()
+  h.layers[4].commands[0].run()
   const all = renderInRoot(() => h.routes[0].render({}))
   assert.match(collectText(all.value).join(" | "), /\[tất cả\]/)
-  for (const root of [week, month, all]) root.dispose()
+  for (const root of [todayRoot, week, month, all]) root.dispose()
 
   // Pill slot
   const pillSlot = h.slots.find((slot) => slot.append === "session.composer.top")

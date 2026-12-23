@@ -116,9 +116,10 @@ fn beam_boundary_point(s_in: f32, hs: vec2<f32>, r: f32) -> vec2<f32> {
     return vec2<f32>(hs.x, -ih.y + s);
 }
 
+const BEAM_BLOB_SAMPLES: f32 = 24.0;
 fn beam_orbit_blobs(p: vec2<f32>, abs_sd: f32, hs: vec2<f32>, r: f32, sigma_base: f32, phase: f32, arc: f32) -> vec4<f32> {
     let total = 4.0 * (hs.x + hs.y) + (BEAM_PI - 4.0) * (2.0 * r);
-    let delta = arc * total / 48.0;
+    let delta = arc * total / BEAM_BLOB_SAMPLES;
     let sigma_n = max(sigma_base, 0.5);
     let sigma_t = max(sigma_n, 0.72 * delta);
     if (abs_sd > 3.0 * sigma_n) {
@@ -130,8 +131,8 @@ fn beam_orbit_blobs(p: vec2<f32>, abs_sd: f32, hs: vec2<f32>, r: f32, sigma_base
     let start = 1.0 - arc;
     var acc = vec4<f32>(0.0);
     let dn2 = abs_sd * abs_sd;
-    for (var k: u32 = 0u; k < 48u; k = k + 1u) {
-        let t = (f32(k) + 0.5) / 48.0;
+    for (var k: u32 = 0u; k < 24u; k = k + 1u) {
+        let t = (f32(k) + 0.5) / BEAM_BLOB_SAMPLES;
         let sp = fract(start + t * arc + phase);
         let pt = beam_boundary_point(sp * total, hs, r);
         let dv = p - pt;
@@ -151,22 +152,22 @@ fn beam_orbit_blobs(p: vec2<f32>, abs_sd: f32, hs: vec2<f32>, r: f32, sigma_base
 
 @fragment
 fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
-    let content = rune_sample_srgb(in.uv);
     let size = max(u_rune.size, vec2<f32>(16.0));
     // Leave room for the session header, which is painted over the timeline.
     let top_inset = min(rune_param(35u), size.y * 0.25);
     let center_offset = vec2<f32>(0.0, top_inset * 0.5);
     let hs = size * 0.5 - vec2<f32>(BEAM_INSET) - center_offset;
     if (hs.x < 8.0 || hs.y < 8.0) {
-        return rune_from_srgb(content);
+        return rune_from_srgb(rune_sample_srgb(in.uv));
     }
     let radius = min(14.0, min(hs.x, hs.y));
     let p = (in.uv - vec2<f32>(0.5)) * size - center_offset;
     let sd = beam_sd_rounded_box(p, hs, radius);
     let pad = 8.0;
     if (sd > pad) {
-        return rune_from_srgb(content);
+        return rune_from_srgb(rune_sample_srgb(in.uv));
     }
+    let content = rune_sample_srgb(in.uv);
     let thickness = clamp(rune_param(34u), 0.25, 2.0);
     let speed = clamp(rune_param(33u), 0.25, 2.0);
     let luma = dot(content.rgb, vec3<f32>(0.299, 0.587, 0.114));
@@ -180,6 +181,15 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let inside_mask = 1.0 - smoothstep(-0.4 * thickness, min(pad, 2.4 * thickness), sd);
     var acc = vec4<f32>(0.0);
     let a_param = beam_perimeter_param(p, hs, radius);
+    if (rune_param(36u) > 0.5) {
+        // Breathe: a still ring of light that pulses softly instead of circling the frame.
+        let pulse = 0.60 + 0.40 * sin(u_rune.time * speed * 2.2);
+        let band = exp(-(sd * sd) / max(0.6 * thickness, 0.25));
+        let halo = 0.28 * exp(-max(0.0, sd) / max(glow * 0.16, 0.25)) * outside_mask;
+        let c4 = beam_sample_palette(fract(a_param / max(4.0 * (hs.x + hs.y), 1.0)));
+        let w = (band + halo) * pulse * clamp(c4.a, 0.0, 1.0);
+        acc += vec4<f32>(c4.rgb * w, w);
+    } else {
     let tt = (fract(a_param - phase) - (1.0 - arc)) / arc;
     if (tt >= 0.0) {
         let t = clamp(tt, 0.0, 1.0);
@@ -197,6 +207,7 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let blobs = beam_orbit_blobs(p, abs(sd), hs, radius, max(glow, 0.001) * 0.72, phase, arc);
     let blob_gain = mix(0.32, 0.54, dark) * max(inside_mask, 0.24 * outside_mask);
     acc += blob_gain * blobs;
+    }
     let total_w = acc.a;
     if (total_w <= 0.0001) {
         return rune_from_srgb(content);

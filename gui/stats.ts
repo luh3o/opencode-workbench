@@ -23,9 +23,18 @@ export type RawSession = {
   location?: { directory?: string };
 };
 
-export type Range = "7d" | "30d" | "all";
+export type Range = "today" | "7d" | "30d" | "all";
 
 export type ModelRow = {
+  key: string;
+  name: string;
+  sessions: number;
+  cost: number;
+  usage: Usage;
+  cacheHit: number;
+};
+
+export type SourceRow = {
   key: string;
   name: string;
   sessions: number;
@@ -40,6 +49,8 @@ export type Summary = {
   usage: Usage;
   cacheHit: number;
   models: ModelRow[];
+  providers: SourceRow[];
+  agents: SourceRow[];
   projects: { key: string; projectID?: string; directory?: string; cost: number; usage: Usage; sessions: RawSession[] }[];
   recent: RawSession[];
   daily: { labels: string[]; values: number[] };
@@ -138,7 +149,6 @@ export function dayLabel(day: number): string {
   const era = Math.floor(z / 146097);
   const doe = z - era * 146097;
   const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
-  const y = yoe + era * 400;
   const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
   const mp = Math.floor((5 * doy + 2) / 153);
   const d = doy - Math.floor((153 * mp + 2) / 5) + 1;
@@ -170,6 +180,7 @@ export type SummarizeOptions = {
   now: number;
   utcOffset: (at: number) => number;
   resolveModel?: (providerId: string, modelId: string) => string | undefined;
+  resolveProvider?: (providerId: string) => string | undefined;
   recentLimit?: number;
 };
 
@@ -177,13 +188,31 @@ export function summarize(sessions: RawSession[], opts: SummarizeOptions): Summa
   const now = opts.now;
   const span = opts.range === "7d" ? 7 : opts.range === "30d" ? 30 : 0;
   const from = span > 0 ? now - span * DAY_MS : 0;
+  const today = dayIndex(now, opts.utcOffset(now));
   const roots = sessions.filter((s) => !s.parentID);
-  const scoped = span > 0 ? roots.filter((s) => (s.time && (s.time.updated || s.time.created) || 0) >= from) : roots;
+  const scoped = opts.range === "today"
+    ? roots.filter((s) => {
+        const at = s.time && (s.time.updated || s.time.created);
+        return !!at && dayIndex(at, opts.utcOffset(at)) === today;
+      })
+    : span > 0 ? roots.filter((s) => (s.time && (s.time.updated || s.time.created) || 0) >= from) : roots;
 
   let cost = 0;
   let usage = emptyUsage();
   const byModel: Record<string, ModelRow> = {};
+  const byProvider = new Map<string, SourceRow>();
+  const byAgent = new Map<string, SourceRow>();
   const byProject = new Map<string, Summary["projects"][number]>();
+  const addSource = (map: Map<string, SourceRow>, key: string, name: string, c: number, u: Usage) => {
+    let row = map.get(key);
+    if (!row) {
+      row = { key, name, sessions: 0, cost: 0, usage: emptyUsage(), cacheHit: 0 };
+      map.set(key, row);
+    }
+    row.sessions += 1;
+    row.cost += c;
+    row.usage = addUsage(row.usage, u);
+  };
   for (const s of scoped) {
     const c = num(s.cost);
     const u = toUsage(s.tokens);
@@ -201,6 +230,9 @@ export function summarize(sessions: RawSession[], opts: SummarizeOptions): Summa
     byProject.set(projectKey, project);
     const providerId = (s.model && s.model.providerID) || "";
     const modelId = (s.model && s.model.id) || "";
+    const providerName = providerId ? (opts.resolveProvider ? opts.resolveProvider(providerId) : undefined) || providerId : "—";
+    addSource(byProvider, providerId || "unknown", providerName, c, u);
+    addSource(byAgent, s.agent || "unknown", s.agent || "—", c, u);
     const key = providerId + "/" + modelId;
     if (!byModel[key]) {
       const resolved = opts.resolveModel ? opts.resolveModel(providerId, modelId) : undefined;
@@ -226,6 +258,11 @@ export function summarize(sessions: RawSession[], opts: SummarizeOptions): Summa
     })
     .sort((a, b) => b.cost - a.cost || b.sessions - a.sessions);
 
+  const finishSources = (map: Map<string, SourceRow>) =>
+    [...map.values()]
+      .map((row) => ({ ...row, cacheHit: cacheHitRate(row.usage) }))
+      .sort((a, b) => b.cost - a.cost || b.sessions - a.sessions || a.key.localeCompare(b.key));
+
   const newestFirst = (a: RawSession, b: RawSession) =>
     (b.time?.updated || b.time?.created || 0) - (a.time?.updated || a.time?.created || 0);
   const recent = scoped.slice().sort(newestFirst).slice(0, opts.recentLimit || 10);
@@ -238,6 +275,8 @@ export function summarize(sessions: RawSession[], opts: SummarizeOptions): Summa
     usage,
     cacheHit: cacheHitRate(usage),
     models,
+    providers: finishSources(byProvider),
+    agents: finishSources(byAgent),
     projects,
     recent,
     daily: dailyCost(roots, 14, now, opts.utcOffset),
@@ -374,6 +413,14 @@ function hiddenReasoning(step: SpeedMessage): boolean {
   return chars < reasoning
 }
 
+/** Cache hit percentage (0..100), keeping one decimal just below 100. */
+function cachePercent(read: number, prompt: number): number | null {
+  if (prompt <= 0) return null
+  const raw = (read / prompt) * 100
+  if (raw >= 99 && raw < 100) return Math.floor(raw * 10) / 10
+  return Math.round(raw)
+}
+
 /** Prompt cache hit percentage (0..100), keeping one decimal between 99 and 100. */
 export function stepCacheHit(tokens: SpeedMessage["tokens"]): number | null {
   if (!tokens) return null
@@ -381,11 +428,7 @@ export function stepCacheHit(tokens: SpeedMessage["tokens"]): number | null {
   const read = Math.max(0, num(cache.read))
   const write = Math.max(0, num(cache.write))
   const input = Math.max(0, num(tokens.input))
-  const prompt = input + read + write
-  if (prompt <= 0) return null
-  const raw = (read / prompt) * 100
-  if (raw >= 99 && raw < 100) return Math.floor(raw * 10) / 10
-  return Math.round(raw)
+  return cachePercent(read, input + read + write)
 }
 
 /**
@@ -572,11 +615,7 @@ export function summarizeSpeed(messages: SpeedMessage[], limit = 14): SpeedSumma
   }
   const seriesAvgTps = seriesMs > 0 ? round1((seriesOut * 1000) / seriesMs) : null
   const prompt = inputTokens + cacheReadTokens + cacheWriteTokens
-  let cacheHit: number | null = null
-  if (prompt > 0) {
-    const raw = (cacheReadTokens / prompt) * 100
-    cacheHit = raw >= 99 && raw < 100 ? Math.floor(raw * 10) / 10 : Math.round(raw)
-  }
+  const cacheHit = cachePercent(cacheReadTokens, prompt)
   const models: SpeedModelRow[] = []
   const keys = Object.keys(modelMap)
   for (const key of keys) {

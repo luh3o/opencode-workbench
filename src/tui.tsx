@@ -18,11 +18,11 @@ import type { Range, RawSession } from "../gui/stats.ts"
 
 type Ctx = ReturnType<typeof usePlugin>
 
-const RANGES: Range[] = ["7d", "30d", "all"]
+const RANGES: Range[] = ["today", "7d", "30d", "all"]
 const SPARK = "▁▂▃▄▅▆▇█"
 
 function rangeLabel(range: Range): string {
-  return range === "7d" ? "7 ngày" : range === "30d" ? "30 ngày" : "tất cả"
+  return range === "today" ? "hôm nay" : range === "7d" ? "7 ngày" : range === "30d" ? "30 ngày" : "tất cả"
 }
 
 function cut(text: string, max: number): string {

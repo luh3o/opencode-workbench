@@ -129,6 +129,11 @@ function harness(overview: any[]) {
     shaderLoads: [] as string[],
     shaderResult: undefined as string | null | undefined,
     shaderThrows: false,
+    bgImageFailed: false,
+    sessionStats: null as null | ((path: string) => any),
+    pickedFiles: null as string[] | null,
+    readBytes: {} as Record<string, Uint8Array>,
+    dataFiles: {} as Record<string, Uint8Array>,
     sessionsChanged: makeSignal(),
     routedChanged: makeSignal(),
     reducedMotionChanged: makeSignal(),
@@ -187,6 +192,9 @@ function harness(overview: any[]) {
     IsLive: () => state.live,
     Resource: () => state.quota ?? { status: "ready", generation: 1, json: { data: null } },
     RequestAsync: async (method: string, path: string, body: any, options: any) => {
+      if (path.startsWith("/api/experimental/session/stats")) {
+        return state.sessionStats ? state.sessionStats(path) : { ok: false, status: 404, json: null, error: "not found" }
+      }
       state.requests.push(path)
       if (state.respond) return state.respond(path, method, body, options)
       if (path.includes("/message")) return { ok: true, status: 200, json: { data: state.messages, cursor: {} }, error: "" }
@@ -217,7 +225,11 @@ function harness(overview: any[]) {
     OpenSettings: (id: string) => state.layout.push(["settings", id]),
   }
   Services.Tabs = { Open: (spec: any) => state.tabs.push(spec) }
-  Services.System = { Now: () => state.now, UtcOffset: () => state.offset, CopyText: (text: string) => { state.clipboard = text } }
+  Services.System = {
+    Now: () => state.now,
+    UtcOffset: () => state.offset,
+    CopyText: (text: string) => { state.clipboard = text },
+  }
   Services.Dialog = { PromptAsync: async () => state.prompt, ConfirmAsync: async () => state.confirm === true }
   Services.Toast = { Success: () => {}, Error: (title: string) => { state.toastError = title } }
   Services.I18n = makeI18n(state, i18nChanged)
@@ -230,10 +242,25 @@ function harness(overview: any[]) {
     },
     SetWindowShader: (target: string, spec: any) => add("windowShader", { target, ...spec }),
   }
+  Services.Images = {
+    Load: (src: string) => ({ image: "load:" + src }),
+    LoadWorkspace: (path: string) => /^[a-z]:[\\/]/i.test(path) && !path.startsWith("D:/proj") ? null : { image: "ws:" + path },
+    State: () => ({ status: state.bgImageFailed ? "failed" : "loaded" }),
+  }
+  Services.Workspace = {
+    PickFileAsync: async () => state.pickedFiles,
+    ReadBytesAsync: async (path: string) => state.readBytes[path] ?? null,
+    Relative: (path: string, dir: string) => path.startsWith(dir + "/") ? path.slice(dir.length + 1) : null,
+  }
   Services.App = {
     ReducedMotion: () => state.reducedMotion,
     ReducedMotionChanged: state.reducedMotionChanged,
     SetBadge: (count?: number) => { state.badges.push(count ?? 0) },
+    ReadDataBytesAsync: async (relPath: string) => state.dataFiles[relPath] ?? null,
+    WriteDataFileAsync: async (relPath: string, content: Uint8Array | string) => {
+      state.dataFiles[relPath] = content
+      return { ok: true }
+    },
   }
   Services.Timeline = { Turns: (_id?: string) => state.turns }
   Services.Popover = {
@@ -307,7 +334,7 @@ test("setup registers every contribution and loads paginated overview", async ()
   assert.equal(usageCommand.spec.slash.name, "workbench")
   usageCommand.spec.run()
   assert.deepEqual(h.state.layout.at(-1), ["panel", "usage"])
-  assert.deepEqual(themes.map((item: any) => item.spec.id), ["ocean", "sunset"])
+  assert.deepEqual(themes.map((item: any) => item.spec.id), ["ocean", "sunset", "midnight", "matcha", "rose", "lavender"])
   assert.equal(panel.spec.title, "Thống kê")
   assert.equal(page.spec.id, "workbench")
 
@@ -391,7 +418,7 @@ test("pill and footer toggles take effect, including changes from another window
 
   const settingsTree = page.spec.render(h.view, {})
   const switches = walk(settingsTree).filter((node) => node.kind === "switch")
-  assert.equal(switches.length, 5)
+  assert.equal(switches.length, 6)
   assert.equal(switches[0].props.checked, true)
 
   switches[0].props.onChange({ checked: false })
@@ -428,7 +455,7 @@ test("pill and footer toggles take effect, including changes from another window
   const reset = find(page.spec.render(h.view, {}), (node) => node.kind === "button" && node.props.text === vi["settings.reset"])
   reset.props.onPress({})
   const afterReset = walk(page.spec.render(h.view, {})).filter((node) => node.kind === "switch")
-  assert.deepEqual(afterReset.map((node) => node.props.checked), [true, true, true, true, false])
+  assert.deepEqual(afterReset.map((node) => node.props.checked), [true, true, true, true, true, false])
   assert.ok(slot.spec.render(h.view, footerProps))
 })
 
@@ -545,10 +572,17 @@ test("Desktop groups waiting child sessions and renders turn, Git, and task deta
 
   const slot = contribution(h, "slot", (spec: any) => spec.id === "composer-workspace-progress")
   const composer = renderSlot(h, slot, { sessionId: parent.id })
-  assert.ok(texts(composer).includes("topic · D:/Work tree"))
+  assert.ok(texts(composer).includes("D:/Work tree"))
+  assert.ok(texts(composer).includes("topic"))
   assert.ok(texts(composer).some((value: string) => value.includes("0/1") && value.includes("Check Windows")))
   assert.ok(texts(composer).some((value: string) => value.includes(vi["quota.weekly"]) && value.includes("100%")))
   assert.ok(resources.includes("/api/vcs?location%5Bdirectory%5D=D%3A%2FWork%20tree"))
+
+  // Completed checklists no longer show a progress pill; the workspace pill stays.
+  messages[2].content[0].state.input.todos = [{ status: "completed", content: "Check Windows" }]
+  const finished = renderSlot(h, slot, { sessionId: parent.id })
+  assert.ok(texts(finished).includes("D:/Work tree"))
+  assert.ok(!texts(finished).some((value: string) => value.includes("1/1")))
 })
 
 test("project usage combines worktrees and opens a recent session on the selected server", async () => {
@@ -1723,7 +1757,7 @@ test("working frame beam follows the routed session and its settings", async () 
   assert.equal(first.spec.shader, "shader-1")
   assert.equal(first.spec.clock, true)
   assert.equal(first.spec.pending, "unshaded")
-  assert.equal(first.spec.uniforms.length, 36)
+  assert.equal(first.spec.uniforms.length, 37)
   assert.equal(first.spec.uniforms[32], 6)
   assert.deepEqual(first.spec.uniforms.slice(0, 4), [0.26, 0.52, 0.96, 1])
   assert.deepEqual(h.state.shaderLoads, ["beam.wgsl"])
@@ -1745,6 +1779,10 @@ test("working frame beam follows the routed session and its settings", async () 
   h.stores.beamThickness.Set(150)
   const thick = activeShader()
   assert.equal(thick.spec.uniforms[34], 1.5)
+  assert.equal(thick.spec.uniforms[36], 0)
+  h.stores.beamStyle.Set("breathe")
+  assert.equal(activeShader().spec.uniforms[36], 1, "breathe style reaches the shader")
+  h.stores.beamStyle.Set("flow")
   assert.deepEqual(h.state.shaderLoads, ["beam.wgsl"], "shader loads only once")
 
   // Waiting for the user switches to the slow amber cue; routing to an idle session stops it.
@@ -1779,7 +1817,7 @@ test("working frame beam follows the routed session and its settings", async () 
   const page = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
   assert.deepEqual(
     page.spec.entries.map((entry: any) => entry.id),
-    ["pill", "footer", "speed", "density", "beam", "beamTarget", "beamPalette", "beamSpeed", "beamThickness", "beamPreview"],
+    ["pill", "footer", "speed", "density", "summaryCards", "bgImage", "bgOpacity", "beam", "beamTarget", "beamPalette", "beamStyle", "beamSpeed", "beamThickness", "beamPreview"],
   )
   const control = (id: string) => {
     const found = walk(page.spec.render(h.view, {})).find((node) => node.kind === "settingsRow" && node.props.id === id)
@@ -1798,7 +1836,7 @@ test("working frame beam follows the routed session and its settings", async () 
   assert.equal(h.stores.beamTarget.Get(), "timeline", "unknown areas are ignored")
   const palette = control("beamPalette")
   assert.equal(palette.kind, "select")
-  assert.deepEqual(palette.props.options.map((option: any) => option.value), ["gemini", "aurora", "colorful", "neon"])
+  assert.deepEqual(palette.props.options.map((option: any) => option.value), ["gemini", "aurora", "colorful", "neon", "pastel", "ember", "ice"])
   assert.equal(palette.props.value, "neon")
   assert.equal(palette.props.disabled, false)
   palette.props.onChange({ value: "aurora" })
@@ -2209,4 +2247,452 @@ test("speed fetch is skipped when offline and never fires for unrouted sessions"
   await flush()
   assert.equal(idle.state.requests.length, before + 1)
   assert.match(idle.state.requests[before], /\/api\/session\/s1\/message\?type=assistant&limit=20&order=desc$/)
+})
+
+test("overview groups usage by provider and agent", async () => {
+  const date = { created: NOW, updated: NOW }
+  const h = harness([
+    makeSession({ id: "a", cost: 2, agent: "build", tokens: { input: 10, cache: { read: 90 } }, model: { providerID: "magpie", id: "m1" }, time: date }),
+    makeSession({ id: "b", cost: 1, agent: "plan", tokens: { input: 5 }, model: { providerID: "other", id: "m2" }, time: date }),
+  ])
+  h.state.models.set("magpie/m1", { modelName: "Model One", providerName: "Provider One" })
+  setup(h.ctx)
+  await flush()
+
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  const tree = render()
+  const cardByTitle = (title: string) => walk(tree).find((node) => node.kind === "col" &&
+    node.children?.some((child: any) => child?.kind === "text" && child.text === title))
+  const tableRows = (title: string) => {
+    const card = cardByTitle(title)
+    assert.ok(card, title)
+    return find(card, (node) => node.kind === "table").props.rows
+  }
+  assert.deepEqual(tableRows(vi["overview.byProvider"]).map((row: any) => [row.name, row.sessions, row.cost, row.cache]), [
+    ["Provider One", "1", "$2.00", "90%"],
+    ["other", "1", "$1.00", "0%"],
+  ])
+  assert.deepEqual(tableRows(vi["overview.byAgent"]).map((row: any) => [row.name, row.sessions, row.cost]), [
+    ["build", "1", "$2.00"],
+    ["plan", "1", "$1.00"],
+  ])
+})
+
+test("turn log filters by model and time range", async () => {
+  const h = harness([])
+  h.state.sessions.set("s1", { id: "s1", title: "S", status: "idle", serverId: "local", directory: "D:/", version: 1, messagesVersion: 1 })
+  h.state.models.set("p/m1", { modelName: "Model One" })
+  h.state.models.set("p/m2", { modelName: "Model Two" })
+  const messages = [
+    { id: "a3", type: "assistant", model: { providerID: "p", id: "m2" }, cost: 0.03 },
+    { id: "u3", type: "user", time: { created: NOW - DAY } },
+    { id: "a2", type: "assistant", model: { providerID: "p", id: "m1" }, cost: 0.02 },
+    { id: "u2", type: "user", time: { created: NOW - 2 * DAY } },
+    { id: "a1", type: "assistant", model: { providerID: "p", id: "m1" }, cost: 0.01 },
+    { id: "u1", type: "user", time: { created: NOW - 20 * DAY } },
+  ]
+  h.ctx.services.Server.Resource = (path: string) => path.startsWith("/api/session/") && path.includes("/message")
+    ? { status: "ready", generation: 1, json: { data: messages } }
+    : { status: "ready", generation: 1, json: { data: null } }
+  setup(h.ctx)
+  await flush()
+
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
+  const keys = () => walk(render()).filter((node) => node.kind === "collapsible" && /^u\d+$/.test(node.props.key)).map((node) => node.props.key)
+  const modelSelect = () => find(render(), (node) => node.kind === "select" && node.props.key === "turn-model")
+  const period = () => find(render(), (node) => node.kind === "segmented" && node.props.items.some((item: any) => item.id === "30d"))
+  const turnFilter = () => find(render(), (node) => node.kind === "segmented" && node.props.items.some((item: any) => item.id === "errors"))
+
+  assert.deepEqual(keys(), ["u3", "u2", "u1"])
+  assert.deepEqual(modelSelect().props.options.map((option: any) => option.label), [vi["turn.allModels"], "Model One", "Model Two"])
+  modelSelect().props.onChange({ value: "p/m1" })
+  assert.deepEqual(keys(), ["u2", "u1"])
+  period().props.onChange({ value: "7d" })
+  assert.deepEqual(keys(), ["u2"])
+  turnFilter().props.onChange({ value: "errors" })
+  assert.deepEqual(keys(), [])
+  assert.ok(texts(render()).includes(vi["turn.noMatches"]))
+  period().props.onChange({ value: "all" })
+  modelSelect().props.onChange({ value: "all" })
+  assert.deepEqual(keys(), [])
+  assert.ok(texts(render()).includes(vi["turn.noErrors"]))
+})
+
+test("Git status loads a file diff only after expanding that file", async () => {
+  const h = harness([])
+  h.state.sessions.set("s1", { id: "s1", title: "S", status: "idle", serverId: "local", directory: "D:/Work", version: 1, messagesVersion: 1 })
+  h.state.diffStatus = "ready"
+  const resources: string[] = []
+  const statusVersions: any[] = []
+  const diffVersions: any[] = []
+  h.ctx.services.Server.Resource = (path: string, version: any) => {
+    resources.push(path)
+    if (path.startsWith("/api/vcs/status?")) {
+      statusVersions.push(version)
+      return { status: "ready", generation: 1, json: { data: [
+        { file: "src/example.ts", status: "modified", additions: 7, deletions: 2 },
+      ] } }
+    }
+    if (path.startsWith("/api/vcs/diff")) {
+      diffVersions.push(version)
+      if (h.state.diffStatus === "error") return { status: "error", generation: 1, json: null }
+      return { status: "ready", generation: 1, json: { data: [
+        { file: "src/example.ts", patch: "@@ -1 +1 @@\n-old\n+new", additions: 1, deletions: 1, status: "modified" },
+      ] } }
+    }
+    if (path.startsWith("/api/vcs/branch?")) return { status: "ready", generation: 1, json: { data: ["main"] } }
+    if (path.startsWith("/api/worktree?")) return { status: "ready", generation: 1, json: [] }
+    if (path.startsWith("/api/vcs?")) return { status: "ready", generation: 1, json: { branch: { current: "main" } } }
+    return { status: "ready", generation: 1, json: { data: [] } }
+  }
+  setup(h.ctx)
+  await flush()
+
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "s1", directory: "D:/Work" })
+  find(render(), (node) => node.props?.key === "git-branches").props.onToggle({ open: true })
+  assert.ok(!resources.some((path) => path.startsWith("/api/vcs/diff")))
+  const fileRow = () => find(render(), (node) => node.kind === "row" && node.props?.label === "src/example.ts")
+  fileRow().props.onPress({})
+  const opened = render()
+  assert.ok(resources.includes("/api/vcs/diff?location%5Bdirectory%5D=D%3A%2FWork"))
+  const code = find(opened, (node) => node.kind === "code")
+  assert.ok(code)
+  assert.equal(code.props.content, "@@ -1 +1 @@\n-old\n+new")
+  assert.equal(code.props.language, "diff")
+
+  fileRow().props.onPress({})
+  assert.equal(find(render(), (node) => node.kind === "code"), undefined)
+  const diffCountAfterClose = diffVersions.length
+  render()
+  assert.equal(diffVersions.length, diffCountAfterClose, "collapsing stops requesting the diff")
+
+  // Cache keys follow session activity, not only branch events.
+  assert.ok(String(statusVersions.at(-1)).endsWith(":1"))
+  h.state.sessions.set("s1", { id: "s1", title: "S", status: "idle", serverId: "local", directory: "D:/Work", version: 2, messagesVersion: 1 })
+  render()
+  assert.ok(String(statusVersions.at(-1)).endsWith(":2"))
+
+  h.state.diffStatus = "error"
+  fileRow().props.onPress({})
+  assert.ok(texts(render()).includes(vi["git.diffUnavailable"]))
+})
+
+test("14-day daily stats keep local midnights across a clock change", async () => {
+  const now = Date.UTC(2026, 3, 5, 12, 0, 0)
+  const changeAt = now - 5 * DAY
+  const offset = (at: number) => (at < changeAt ? 3600 : 7200)
+  const h = harness([])
+  h.state.now = now
+  h.ctx.services.System.UtcOffset = offset
+  const paths: string[] = []
+  h.state.sessionStats = (path: string) => {
+    paths.push(path)
+    return { ok: true, status: 200, json: { data: { cost: 1, tokens: { input: 1 } } }, error: "" }
+  }
+  setup(h.ctx)
+  await flush()
+  await flush()
+  assert.equal(paths.length, 1, "startup only loads today until the overview chart is opened")
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const props = { sessionId: "s1", directory: "D:/" }
+  find(panel.spec.render(h.view, props), (node: any) => node.kind === "tabs").props.onChange({ value: "overview" })
+  panel.spec.render(h.view, props)
+  await flush()
+
+  const urls = paths.filter((p) => p.startsWith("/api/experimental/session/stats")).map((p) => new URL("http://x" + p))
+  assert.equal(urls.length, 15, "the overview chart loads the remaining 14 days on demand")
+  const localDay = (ms: number) => Math.floor((ms + offset(ms) * 1000) / DAY)
+  const days = new Set<number>()
+  for (const url of urls) {
+    const from = Number(url.searchParams.get("from"))
+    const to = Number(url.searchParams.get("to"))
+    assert.equal((from + offset(from) * 1000) % DAY, 0, "from is local midnight of that day")
+    assert.equal(localDay(to - 1), localDay(from), "to is the next local midnight")
+    days.add(localDay(from))
+  }
+  assert.equal(days.size, 14)
+  assert.ok(urls.some((url) => offset(Number(url.searchParams.get("from"))) === 3600), "earlier days keep the old offset")
+})
+
+test("sidebar today follows its toggle and the home screen stays native", async () => {
+  const recent = makeSession({
+    id: "s1",
+    cost: 3,
+    tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 800, write: 50 } },
+    time: { created: NOW - 1000, updated: NOW - 1000 },
+  })
+  const h = harness([recent])
+  h.state.sessions.set("s1", {
+    id: "s1",
+    version: 1,
+    cost: 3,
+    usage: { input: 100, output: 50, reasoning: 0, cacheRead: 800, cacheWrite: 50 },
+    usageProviderId: "magpie",
+    usageModelId: "m1",
+  })
+  h.state.models.set("magpie/m1", { modelName: "M1", providerName: "P", contextLimit: 2000 })
+  setup(h.ctx)
+  await flush()
+
+  const sidebar = contribution(h, "slot", (spec: any) => spec.at === "sidebar.footer")
+  assert.equal(h.log.contributions.some((item: any) => item.kind === "slot" && item.spec.at === "session.header"), false, "the native session header stays untouched")
+  assert.equal(h.log.contributions.some((item: any) => item.kind === "slot" && item.spec.at === "home.main"), false, "the native home screen stays untouched")
+
+  const sidebarText = texts(sidebar.spec.render(h.view, {})).join(" ")
+  assert.ok(sidebarText.includes(vi["today.title"]))
+  assert.ok(sidebarText.includes("$3.00"))
+  h.stores.summaryCards.Set(false)
+  assert.equal(sidebar.spec.render(h.view, {}), null)
+})
+
+test("new settings export, import and reset including beam style and toggles", async () => {
+  const h = harness([])
+  setup(h.ctx)
+  await flush()
+  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
+  const press = (key: string) => find(page.spec.render(h.view, {}), (node) => node.kind === "button" && node.props.text === vi[key]).props.onPress({})
+  h.stores.beamStyle.Set("breathe")
+  await press("settings.export")
+  const exported = JSON.parse(h.state.clipboard)
+  assert.equal(exported.beamStyle, "breathe")
+  assert.equal(exported.summaryCards, true)
+
+  // Legacy exports without the new fields still import.
+  const legacy = { ...exported }
+  delete legacy.beamStyle
+  delete legacy.summaryCards
+  h.state.confirm = true
+  h.state.prompt = JSON.stringify(legacy)
+  await press("settings.import")
+  assert.equal(h.stores.beamStyle.Get(), "breathe")
+  h.state.prompt = JSON.stringify({ ...exported, beamStyle: "spin" })
+  await press("settings.import")
+  assert.equal(h.state.toastError, vi["settings.importError"])
+  h.state.prompt = JSON.stringify(exported)
+  await press("settings.import")
+  assert.equal(h.stores.beamStyle.Get(), "breathe")
+  await press("settings.reset")
+  assert.equal(h.stores.beamStyle.Get(), "flow")
+})
+
+test("overview shows the cache ring and colored cache tile", async () => {
+  const h = harness([
+    makeSession({
+      id: "s1",
+      cost: 2,
+      tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 800, write: 50 } },
+    }),
+  ])
+  setup(h.ctx)
+  await flush()
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "none", directory: "D:/" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  const tree = render()
+  const ring = find(tree, (node) => node.kind === "progressCircle" && node.props.appearance === "indicator")
+  assert.ok(ring)
+  assert.equal(ring.props.percentage, 84)
+  assert.ok(texts(tree).includes(vi["overview.cacheRing"]))
+  assert.equal(walk(tree).filter((node) => node.kind === "settingsList").length, 0)
+})
+
+test("background image layer resolves workspace paths, URLs and respects opacity and clearing", async () => {
+  const h = harness([])
+  setup(h.ctx)
+  await flush()
+  const bg = contribution(h, "slot", (spec: any) => spec.id === "window-bg-image")
+  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
+  assert.equal(bg.spec.render(h.view, { directory: "D:/proj" }), null, "no image by default")
+
+  const pickButton = () => find(
+    page.spec.render(h.view, {}),
+    (node) => node.kind === "button" && (node.props.text === vi["settings.bgImagePick"] || node.props.text === vi["settings.bgImageChange"]),
+  )
+  const button = (key: string) => () => find(
+    page.spec.render(h.view, {}),
+    (node) => node.kind === "button" && node.props.text === vi[key],
+  )
+
+  // Picked files are stored in the plugin data folder; the store keeps a short reference.
+  h.state.pickedFiles = ["D:/proj/assets/pick.png"]
+  h.state.readBytes["D:/proj/assets/pick.png"] = Uint8Array.from([137, 80, 78, 71])
+  await pickButton().props.onPress({})
+  assert.equal(h.stores.bgImage.Get(), "@plugin/bg-image.png")
+  assert.deepEqual(Array.from(h.state.dataFiles["bg-image.png"]), [137, 80, 78, 71])
+  h.state.pickedFiles = null
+  await pickButton().props.onPress({})
+  assert.equal(h.stores.bgImage.Get(), "@plugin/bg-image.png", "cancelling the picker keeps the current image")
+
+  // A workspace image too large to inline is stored by its workspace-relative path.
+  h.state.sessions.set("s1", { id: "s1", serverId: "local", directory: "D:/proj" })
+  h.state.routed = { id: "s1", serverId: "local", busy: false, status: "idle" }
+  h.state.pickedFiles = ["D:/proj/assets/big.jpg"]
+  h.state.readBytes["D:/proj/assets/big.jpg"] = new Uint8Array(3000001)
+  h.state.toastError = undefined
+  await pickButton().props.onPress({})
+  assert.equal(h.state.toastError, vi["settings.bgImageTooLarge"])
+  h.state.pickedFiles = ["D:/proj/assets/small.png"]
+  h.state.readBytes = { "assets/small.png": Uint8Array.from([137, 80, 78, 71]) }
+  await pickButton().props.onPress({})
+  assert.equal(h.stores.bgImage.Get(), "@plugin/bg-image.png", "workspace-relative bytes are read when the absolute path is refused")
+  h.state.readBytes = {}
+  h.state.pickedFiles = ["D:/proj/assets/big.jpg"]
+  await pickButton().props.onPress({})
+  assert.equal(h.stores.bgImage.Get(), "assets/big.jpg")
+  // Files outside the workspace cannot be read by the sandbox: explain instead of storing a dead path.
+  h.state.pickedFiles = ["C:/outside/secret.png"]
+  h.state.toastError = undefined
+  await pickButton().props.onPress({})
+  assert.equal(h.stores.bgImage.Get(), "assets/big.jpg")
+  assert.equal(h.state.toastError, vi["settings.bgImageOutside"])
+
+  h.stores.bgImage.Set("assets/bg.jpg")
+  const render = () => bg.spec.render(h.view, { directory: "D:/proj" })
+  const tree = render()
+  assert.equal(tree.props.opacity, 0.15)
+  const image = find(tree, (node) => node.kind === "image")
+  assert.deepEqual(image.props.image, { image: "ws:assets/bg.jpg" })
+  assert.equal(image.props.fit, "cover")
+  const withoutDirectory = find(bg.spec.render(h.view, {}), (node) => node.kind === "image")
+  assert.deepEqual(withoutDirectory.props.image, { image: "ws:assets/bg.jpg" }, "workspace paths resolve without session props")
+
+  // URLs and data URLs always go through Images.Load; failed images render nothing.
+  h.stores.bgImage.Set("https://example.com/bg.png")
+  assert.deepEqual(find(render(), (node) => node.kind === "image").props.image, { image: "load:https://example.com/bg.png" })
+  h.stores.bgImage.Set("data:image/png;base64,AAAA")
+  assert.deepEqual(find(render(), (node) => node.kind === "image").props.image, { image: "load:data:image/png;base64,AAAA" })
+  h.state.bgImageFailed = true
+  assert.equal(render(), null)
+  h.state.bgImageFailed = false
+
+  // Opacity slider updates the store and clamps to 5..80.
+  h.stores.bgImage.Set("assets/bg.jpg")
+  const slider = () => find(page.spec.render(h.view, {}), (node) => node.kind === "slider" && node.props.value === h.stores.bgOpacity.Get() && node.props.max === 80)
+  slider().props.onChange({ numberValue: 97 })
+  assert.equal(h.stores.bgOpacity.Get(), 80)
+  assert.equal(render().props.opacity, 0.8)
+  slider().props.onChange({ numberValue: 40 })
+  assert.equal(render().props.opacity, 0.4)
+
+  // The URL button accepts URLs, rejects other schemes, and clears on blank input.
+  h.state.toastError = undefined
+  h.state.prompt = "https://example.com/a.jpg"
+  await button("settings.bgImageUrl")().props.onPress({})
+  assert.equal(h.stores.bgImage.Get(), "https://example.com/a.jpg")
+  h.state.prompt = "file:///C:/secret.png"
+  await button("settings.bgImageUrl")().props.onPress({})
+  assert.equal(h.stores.bgImage.Get(), "https://example.com/a.jpg")
+  assert.equal(h.state.toastError, vi["settings.bgImageError"])
+  h.state.prompt = null
+  await button("settings.bgImageUrl")().props.onPress({})
+  assert.equal(h.stores.bgImage.Get(), "https://example.com/a.jpg", "cancelling keeps the current image")
+  h.state.prompt = "   "
+  await button("settings.bgImageUrl")().props.onPress({})
+  assert.equal(h.stores.bgImage.Get(), "")
+  assert.equal(render(), null)
+
+  // Picked files load asynchronously from the plugin data folder into the image layer.
+  h.stores.bgImage.Set("@plugin/bg-image.png")
+  assert.equal(render(), null, "picked image appears once its bytes load")
+  await flush()
+  assert.deepEqual(find(render(), (node) => node.kind === "image").props.image, { image: "load:data:image/png;base64,iVBORw==" })
+  // Picking another image with the same extension replaces the bytes behind the same reference.
+  h.state.pickedFiles = ["D:/proj/assets/pick.png"]
+  h.state.readBytes["D:/proj/assets/pick.png"] = Uint8Array.from([1, 2, 3])
+  await pickButton().props.onPress({})
+  assert.equal(render(), null)
+  await flush()
+  assert.deepEqual(find(render(), (node) => node.kind === "image").props.image, { image: "load:data:image/png;base64,AQID" })
+
+  // Export/import round-trips the background; reset clears it.
+  h.stores.bgImage.Set("assets/bg.jpg")
+  h.stores.bgOpacity.Set(35)
+  const press = (key: string) => find(page.spec.render(h.view, {}), (node) => node.kind === "button" && node.props.text === vi[key]).props.onPress({})
+  await press("settings.export")
+  const exported = JSON.parse(h.state.clipboard)
+  assert.equal(exported.bgImage, "assets/bg.jpg")
+  assert.equal(exported.bgOpacity, 35)
+  h.stores.bgImage.Set("")
+  h.state.confirm = true
+  h.state.prompt = JSON.stringify(exported)
+  await press("settings.import")
+  assert.equal(h.stores.bgImage.Get(), "assets/bg.jpg")
+  assert.equal(h.stores.bgOpacity.Get(), 35)
+  h.stores.bgImage.Set("@plugin/bg-image.png")
+  await press("settings.export")
+  const exportedPicked = JSON.parse(h.state.clipboard)
+  assert.equal(exportedPicked.bgImage, "data:image/png;base64,AQID", "picked images export as portable data URLs")
+  h.state.confirm = true
+  h.state.prompt = JSON.stringify(exportedPicked)
+  await press("settings.import")
+  assert.equal(h.stores.bgImage.Get(), "@plugin/bg-image.png", "imported data URLs are stored as files")
+  h.state.prompt = JSON.stringify({ ...exported, bgOpacity: 200 })
+  await press("settings.import")
+  assert.equal(h.state.toastError, vi["settings.importError"])
+  h.state.prompt = JSON.stringify({ ...exported, bgImage: 5 })
+  await press("settings.import")
+  assert.equal(h.state.toastError, vi["settings.importError"])
+  h.state.toastError = undefined
+  h.state.prompt = JSON.stringify({ ...exported, bgImage: "//evil.example/a.png" })
+  await press("settings.import")
+  assert.equal(h.state.toastError, vi["settings.importError"])
+  await press("settings.reset")
+  assert.equal(h.stores.bgImage.Get(), "")
+  assert.equal(h.stores.bgOpacity.Get(), 15)
+
+  // An older stored data URL is moved into the plugin data folder on startup.
+  const h2 = harness([])
+  h2.stores.bgImage = makeStore("data:image/png;base64,iVBORw==")
+  setup(h2.ctx)
+  await flush()
+  assert.equal(h2.stores.bgImage.Get(), "@plugin/bg-image.png")
+})
+
+test("today cost and the 14-day chart follow message-level daily stats", async () => {
+  const recent = makeSession({ id: "s1", cost: 13.57, time: { created: NOW - 1000, updated: NOW - 1000 } })
+  const h = harness([recent])
+  const today = Math.floor((NOW + OFFSET * 1000) / DAY)
+  h.state.sessionStats = (path: string) => {
+    const url = new URL("http://x" + path)
+    const day = Math.round((Number(url.searchParams.get("from")) + OFFSET * 1000) / DAY)
+    const cost = day === today ? 3.22 : day === today - 1 ? 10.35 : 0
+    return {
+      ok: true, status: 200,
+      json: { data: { cost, tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 800, write: 0 } }, sessions: day === today ? 2 : 1 } },
+      error: "",
+    }
+  }
+  setup(h.ctx)
+  await flush()
+  await flush()
+
+  const sidebar = contribution(h, "slot", (spec: any) => spec.at === "sidebar.footer")
+  const sidebarText = texts(sidebar.spec.render(h.view, {})).join(" ")
+  assert.ok(sidebarText.includes("$3.22"))
+  assert.ok(!sidebarText.includes("$13.57"), "sessions spanning days are not charged wholly to today")
+  assert.ok(sidebarText.includes("950"), "today tokens come from message-level stats")
+
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  let tree = panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
+  find(tree, (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  tree = panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
+  await flush()
+  tree = panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
+  const chart = find(tree, (node) => node.kind === "chart")
+  assert.equal(chart.props.labels.length, 14)
+  assert.deepEqual(chart.props.series[0].values.slice(-2), [10.35, 3.22])
+  assert.ok(texts(tree).includes(vi["overview.todayCost"]))
+  assert.ok(texts(tree).includes("$3.22"))
+
+  // The Today filter shows the same message-level totals instead of whole-session costs.
+  find(tree, (node) => node.kind === "segmented").props.onChange({ value: "today" })
+  tree = panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
+  const todayTexts = texts(tree)
+  assert.ok(todayTexts.filter((text) => text === "$3.22").length >= 2, "Today tile and total cost agree")
+  assert.equal(todayTexts.filter((text) => text === "950").length >= 1, true, "Today filter uses message-level tokens")
+  assert.equal(todayTexts.includes(vi["overview.byProvider"]), false)
 })

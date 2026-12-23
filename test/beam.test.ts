@@ -1,15 +1,17 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import {
   BEAM_DEFAULT_PALETTE,
   BEAM_DEFAULT_TARGET,
   BEAM_PALETTE_IDS,
   BEAM_PALETTES,
+  BEAM_STYLE_IDS,
   BEAM_TARGET_IDS,
   beamState,
   beamUniforms,
   isBeamPalette,
+  isBeamStyle,
   isBeamTarget,
 } from "../gui/beam.ts"
 
@@ -26,7 +28,7 @@ test("beam palettes and uniforms pack as the shader expects", () => {
   }
 
   const gemini = beamUniforms("gemini", 100, 100)
-  assert.equal(gemini.length, 36)
+  assert.equal(gemini.length, 37)
   assert.equal(gemini[32], 6)
   assert.equal(gemini[33], 1)
   assert.equal(gemini[34], 1)
@@ -60,6 +62,16 @@ test("beam palettes and uniforms pack as the shader expects", () => {
   assert.equal(waiting[34], 1)
   assert.ok(Math.abs(beamUniforms("gemini", 200, 100, true)[33] - 0.7) < 1e-9)
   assert.equal(beamUniforms("gemini", 25, 100, true)[33], 0.25, "waiting speed never drops below the slowest valid speed")
+
+  // Beam styles pack into slot 36; bad styles fall back to flow.
+  assert.equal(gemini[36], 0)
+  assert.equal(beamUniforms("ice", 100, 100, false, "breathe")[36], 1)
+  assert.equal(beamUniforms("ice", 100, 100, false, "nope")[36], 0)
+  assert.equal(isBeamStyle("breathe"), true)
+  assert.equal(isBeamStyle("flow"), true)
+  assert.equal(isBeamStyle("spin"), false)
+  for (const id of ["pastel", "ember", "ice"]) assert.equal(isBeamPalette(id), true)
+  assert.deepEqual(BEAM_STYLE_IDS, ["flow", "breathe"])
 })
 
 test("effect area targets are limited to shader shell regions", () => {
@@ -87,7 +99,8 @@ test("beam state separates active work, waiting on the user and idle", () => {
 
 test("manifest declares the shader capability, beam stores and search entries", () => {
   const toml = readFileSync(new URL("../gui/plugin.toml", import.meta.url), "utf8")
-  const init = readFileSync(new URL("../gui/init.ts", import.meta.url), "utf8")
+  const gui = new URL("../gui/", import.meta.url)
+  const init = readdirSync(gui).filter((name) => name.endsWith(".ts")).map((name) => readFileSync(new URL(name, gui), "utf8")).join("\n")
   const shader = readFileSync(new URL("../gui/beam.wgsl", import.meta.url), "utf8")
 
   assert.match(toml, /^capabilities = \["shaders"\]$/m)
@@ -96,7 +109,7 @@ test("manifest declares the shader capability, beam stores and search entries", 
   assert.ok(usedStores.length >= 6)
   for (const name of usedStores) assert.ok(declaredStores.includes(name), "store declared: " + name)
   const searchIds = [...toml.matchAll(/\[\[settings_search\]\]\s*\nid = "([^"]+)"/g)].map((match) => match[1])
-  for (const id of ["pill", "footer", "density", "beam", "beamTarget", "beamPalette", "beamSpeed", "beamThickness", "beamPreview"]) {
+  for (const id of ["pill", "footer", "density", "beam", "beamTarget", "beamPalette", "beamStyle", "beamSpeed", "beamThickness", "beamPreview", "summaryCards", "bgImage", "bgOpacity"]) {
     assert.ok(searchIds.includes(id), "settings search entry: " + id)
     assert.ok(init.includes('id: "' + id + '"'), "settings row or entry: " + id)
   }

@@ -112,6 +112,37 @@ test("summarize counts root sessions only and filters by range", () => {
   assert.equal(all.count, 2)
   assert.equal(all.recent.length, 1)
   assert.equal(all.models[0].name, "Model Two")
+
+  // Today uses the local calendar day, not the last 24 hours.
+  const todayRows: RawSession[] = [
+    { id: "today", cost: 5, time: { created: NOW - 3600000, updated: NOW - 3600000 } },
+    { id: "yesterday", cost: 7, time: { created: NOW - 2 * DAY, updated: NOW - 2 * DAY } },
+  ]
+  const today = summarize(todayRows, { range: "today", now: NOW, utcOffset: () => 0 })
+  assert.equal(today.count, 1)
+  assert.equal(today.cost, 5)
+  assert.equal(today.recent[0].id, "today")
+})
+
+test("summarize groups usage by provider and agent", () => {
+  const rows: RawSession[] = [
+    { id: "a", cost: 3, agent: "build", tokens: { input: 10, cache: { read: 90 } }, model: { providerID: "p1", id: "m1" }, time: { updated: NOW } },
+    { id: "b", cost: 1, agent: "plan", tokens: { input: 5 }, model: { providerID: "p1", id: "m2" }, time: { updated: NOW } },
+    { id: "c", cost: 2, agent: "build", tokens: { output: 3 }, model: { providerID: "p2", id: "m3" }, time: { updated: NOW } },
+  ]
+  const summary = summarize(rows, {
+    range: "7d",
+    now: NOW,
+    utcOffset: () => 0,
+    resolveProvider: (id) => (id === "p1" ? "Provider One" : undefined),
+  })
+  assert.deepEqual(summary.providers.map((p) => [p.name, p.sessions, p.cost]), [["Provider One", 2, 4], ["p2", 1, 2]])
+  assert.ok(Math.abs(summary.providers[0].cacheHit - 90 / 105) < 1e-12)
+  assert.deepEqual(summary.agents.map((a) => [a.name, a.sessions, a.cost]), [["build", 2, 5], ["plan", 1, 1]])
+
+  const unknown = summarize([{ id: "d", cost: 1 }], { range: "all", now: NOW, utcOffset: () => 0 })
+  assert.deepEqual(unknown.providers.map((p) => p.name), ["—"])
+  assert.deepEqual(unknown.agents.map((a) => a.name), ["—"])
 })
 
 test("daily cost buckets root sessions by local day", () => {

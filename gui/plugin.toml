@@ -46,6 +46,22 @@ name = "beamTarget"
 scope = "global"
 
 [[stores]]
+name = "beamStyle"
+scope = "global"
+
+[[stores]]
+name = "summaryCards"
+scope = "global"
+
+[[stores]]
+name = "bgImage"
+scope = "global"
+
+[[stores]]
+name = "bgOpacity"
+scope = "global"
+
+[[stores]]
 name = "failures"
 scope = "global"
 
@@ -96,6 +112,34 @@ page = "workbench"
 title = "Bảng màu viền sáng"
 description = "Chọn màu cho viền sáng khi đang xử lý."
 keywords = "workbench beam palette color aurora neon"
+
+[[settings_search]]
+id = "beamStyle"
+page = "workbench"
+title = "Kiểu viền sáng"
+description = "Chọn dải sáng chạy vòng hoặc nhịp thở nhẹ tại chỗ."
+keywords = "workbench beam style breathe flow"
+
+[[settings_search]]
+id = "summaryCards"
+page = "workbench"
+title = "Thẻ tóm tắt"
+description = "Hiện thẻ Hôm nay ở thanh bên và bảng tóm tắt ở trang chủ."
+keywords = "workbench sidebar home dashboard today card summary"
+
+[[settings_search]]
+id = "bgImage"
+page = "workbench"
+title = "Ảnh nền"
+description = "Chọn ảnh nền từ URL, data URL hoặc đường dẫn tương đối trong thư mục làm việc."
+keywords = "workbench background image wallpaper photo picture"
+
+[[settings_search]]
+id = "bgOpacity"
+page = "workbench"
+title = "Độ mờ ảnh nền"
+description = "Điều chỉnh mức ảnh nền hiện qua giao diện (5–80%)."
+keywords = "workbench background image opacity transparency"
 
 [[settings_search]]
 id = "beamSpeed"
