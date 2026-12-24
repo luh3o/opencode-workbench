@@ -26,13 +26,14 @@ export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Sp
     usageQuota, quotaWindows, quotaText, pillOn, footerOn, speedOn, summaryCards, bgImage, bgOpacity, resolveBgImage, bgImageLoadVersion,
     budgetDaily, budgetMonthly, lightMode,
   } = wb
-  const { currentOverview, loadOverview, overviews, buildSummary, todaySummary, monthSummary, unreadCompletions } = deps.overview
+  const { currentOverview, loadOverview, overviews, buildSummary, todaySummary, liveDailyCosts, monthlyCost, unreadCompletions } = deps.overview
   const { speedSummaryFor, speedErrorFor } = deps.speed
   const { gitResource } = deps.git
   const { recentTurns } = deps.turns
   function quickOverview(view: View): UiNode {
     const overview = currentOverview()
     const summary = buildSummary()
+    const today = wb.range === "today" ? liveDailyCosts()?.today ?? todaySummary() : null
     const sessions = Sessions.List()
     const waiting = sessions.filter((s) => s.status === "waiting-permission" || s.status === "waiting-question").length
     const running = sessions.filter((s) => s.status === "busy" || (s.status == null && s.busy)).length
@@ -48,9 +49,9 @@ export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Sp
         ui.text(T("range." + wb.range), { size: 11, color: "text-weak" }),
       ]),
       overview.loadedAt ? ui.col({ w: "full", gap: 4 }, [
-        statRow(T("turn.cost"), fmtCost(summary.cost)),
-        statRow(T("overview.totalTokens"), fmtTokens(totalTokens(summary.usage))),
-        statRow(T("overview.sessions"), I18n.Number(summary.count)),
+        statRow(T("turn.cost"), fmtCost(today ? today.cost : summary.cost)),
+        statRow(T("overview.totalTokens"), fmtTokens(today ? today.tokens : totalTokens(summary.usage))),
+        statRow(T("overview.sessions"), I18n.Number(today ? today.sessions : summary.count)),
         overview.status === "error" ? ui.text(T("overview.stale"), { size: 11, color: "text-weak", wrap: true }) : null,
       ]) : ui.text(T(overview.status === "loading" ? "quick.loading" : "quick.unavailable"), { size: 12, color: "text-weak", wrap: true }),
       ui.divider({}),
@@ -174,18 +175,25 @@ export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Sp
       const warning = go && quotaWindows.filter((key) => go[key]?.limited || go[key]?.percent >= 90)
         .sort((a, b) => Number(go[b].limited) - Number(go[a].limited) || go[b].percent - go[a].percent)[0]
       const budgetChips: UiNode[] = []
-      const addBudget = (id: string, label: string, spent: number, limit: number) => {
+      const addBudget = (id: string, spent: number | null, limit: number) => {
+        if (limit <= 0) return
+        const label = T("budget." + id)
+        if (spent === null) {
+          budgetChips.push(ui.text(T("budget.unavailable", { label }), { key: "budget-" + id, size: 11, color: "text-weak" }))
+          return
+        }
         const state = budgetState(spent, limit)
         if (!state || state.level === "ok") return
         const color = state.level === "over" ? "status-danger" : "status-warning"
         budgetChips.push(ui.row({ key: "budget-" + id, gap: 5, align: "center", px: 8, py: 3, radius: 8, fill: "surface-1", border: "border-weak", borderWidth: 1 }, [
           ui.icon("alert", { size: 12, color }),
-          ui.text(T("budget.line", { label: T("budget." + label), percent: fmtPct(state.ratio), spent: fmtCost(spent), limit: fmtCost(limit) }),
+          ui.text(T("budget.line", { label, percent: fmtPct(state.ratio), spent: fmtCost(spent), limit: fmtCost(limit) }),
             { size: 11, color, wrap: true }),
         ]))
       }
-      addBudget("day", "day", todaySummary()?.cost ?? 0, budgetDaily.Get())
-      addBudget("month", "month", monthSummary()?.cost ?? 0, budgetMonthly.Get())
+      addBudget("day", liveDailyCosts()?.today?.cost ?? todaySummary()?.cost ?? null, budgetDaily.Get())
+      const monthLimit = budgetMonthly.Get()
+      if (monthLimit > 0) addBudget("month", monthlyCost(), monthLimit)
       if (!directory && !activeProgress && !warning && !budgetChips.length) return null
       const pill = { gap: 5, align: "center" as const, px: 8, py: 3, radius: 8, fill: "surface-1" as const, border: "border-weak" as const, borderWidth: 1 }
       return ui.row({ w: "full", gap: 6, align: "center", wrap: true }, [

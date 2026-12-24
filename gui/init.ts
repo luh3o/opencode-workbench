@@ -147,6 +147,7 @@ export default plugin.defineWindow((ctx) => {
   if (App && App.ReducedMotionChanged) {
     App.ReducedMotionChanged.Connect(() => {
       wb.syncBeam()
+      wb.settingsChanged.Fire()
       changed.Fire()
     })
   }

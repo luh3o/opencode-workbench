@@ -413,6 +413,7 @@ test("budget thresholds and exported reports", () => {
 
   const resolveModel = (_providerId: string, modelId: string) => (modelId === "m1" ? "Model One" : "Model Two")
   const summary = summarize(sessions, { range: "all", now: NOW, utcOffset: () => 0, resolveModel, recentLimit: 0 })
+  assert.deepEqual(summary.recent, [])
   const csv = summaryCsv(summary)
   assert.match(csv, /^section,key,sessions,cost_usd,tokens,cache_hit_percent\n/)
   assert.match(csv, /^total,,2,12,1030,/m)
@@ -420,6 +421,11 @@ test("budget thresholds and exported reports", () => {
   assert.match(csv, /^day,\d\d\/\d\d,,2,,/m, "14-day cost rows are exported")
   assert.ok(csv.endsWith("\n"), "trailing newline")
   assert.equal(csv.trim().split("\n").length, csv.split("\n").length - 1, "no blank rows")
+
+  const formula = summarize([{ ...sessions[0], agent: "=1+1" }], {
+    range: "all", now: NOW, utcOffset: () => 0, resolveModel, recentLimit: 0,
+  })
+  assert.match(summaryCsv(formula), /^agent,'=1\+1,1,/m, "formula-like cells are neutralized")
 
   const labels = {
     title: "Báo cáo", generated: "Tạo lúc", total: "Tổng", sessions: "Phiên", cost: "Chi phí", tokens: "Token",

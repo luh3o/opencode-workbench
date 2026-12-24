@@ -265,9 +265,12 @@ export function summarize(sessions: RawSession[], opts: SummarizeOptions): Summa
 
   const newestFirst = (a: RawSession, b: RawSession) =>
     (b.time?.updated || b.time?.created || 0) - (a.time?.updated || a.time?.created || 0);
-  const recent = scoped.slice().sort(newestFirst).slice(0, opts.recentLimit || 10);
   const projects = [...byProject.values()].sort((a, b) => b.cost - a.cost || b.sessions.length - a.sessions.length);
   for (const project of projects) project.sessions.sort(newestFirst);
+  const recentLimit = opts.recentLimit ?? 10;
+  const recent = recentLimit > 0
+    ? projects.flatMap((project) => project.sessions.slice(0, recentLimit)).sort(newestFirst).slice(0, recentLimit)
+    : [];
 
   return {
     count: scoped.length,
@@ -712,7 +715,9 @@ export function budgetState(spent: number, limit: number): { ratio: number; leve
 }
 
 function csvCell(value: unknown): string {
-  const text = String(value ?? "")
+  let text = String(value ?? "")
+  // Spreadsheets evaluate cells starting with these characters as formulas; prefix text cells only.
+  if (/^[=+\-@\t\r]/.test(text) && !/^-?\d+(?:\.\d+)?$/.test(text)) text = "'" + text
   return /[",\n\r]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text
 }
 

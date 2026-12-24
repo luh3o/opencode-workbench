@@ -63,7 +63,7 @@ function onSessionEvents(context: Ctx, bump: () => void): void {
 
 function toneColor(theme: Ctx["theme"], ratio: number) {
   if (ratio >= 0.9) return theme.text.feedback.error.base
-  if (ratio >= 0.75) return theme.text.feedback.warning.base
+  if (ratio >= 0.5) return theme.text.feedback.warning.base
   return theme.text.feedback.success.base
 }
 
@@ -97,8 +97,8 @@ function Pill(props: { sessionID: string }) {
     <Show when={state()}>
       {(view: () => { ratio: number; text: string }) => (
         <box flexDirection="row" gap={1}>
-          <text fg={view().ratio >= 0.75 ? toneColor(theme, view().ratio) : theme.text.muted}>{view().text}</text>
-          <Show when={view().ratio >= 0.75}>
+          <text fg={view().ratio >= 0.5 ? toneColor(theme, view().ratio) : theme.text.muted}>{view().text}</text>
+          <Show when={view().ratio >= 0.5}>
             <text fg={theme.text.faint}>· sắp đầy ngữ cảnh</text>
           </Show>
         </box>

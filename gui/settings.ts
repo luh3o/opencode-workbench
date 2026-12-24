@@ -68,11 +68,13 @@ function shortPath(value: string, max: number): string {
 
 export const BUDGET_DAILY_MAX = 50
 export const BUDGET_MONTHLY_MAX = 500
+// Room for the data:image/...;base64, prefix so an exported image always passes validBgImage on import.
+export const BG_IMAGE_MAX_BYTES = Math.floor(((BG_IMAGE_MAX - 32) * 3) / 4)
 
 export function createSettings(wb: Workbench) {
   const { Dialog, Toast, System, Workspace, Sessions, Layout, I18n, App } = wb.ctx.services
   const {
-    changed, T, dense, reducedMotion,
+    changed, settingsChanged, T, dense, reducedMotion,
     pillOn, footerOn, speedOn, beamOn, beamPalette, beamSpeed, beamThickness, beamTarget, beamStyle,
     summaryCards, lightMode, notifyDone, budgetDaily, budgetMonthly,
     bgImage, bgOpacity, density, invalidateBgImage,
@@ -121,7 +123,7 @@ export function createSettings(wb: Workbench) {
 
   async function persistBgDataUrl(dataUrl: string): Promise<string | null> {
     const parsed = dataUrlBytes(dataUrl)
-    if (!parsed || parsed.bytes.length > Math.floor((BG_IMAGE_MAX * 3) / 4)) return null
+    if (!parsed || parsed.bytes.length > BG_IMAGE_MAX_BYTES) return null
     const ref = bgImageRefFor("bg-image." + parsed.ext)
     return await storeBgImageBytes(ref, parsed.bytes) ? ref : null
   }
@@ -206,7 +208,7 @@ export function createSettings(wb: Workbench) {
     const bytes = (await readBytes(path)) || (relative ? await readBytes(relative) : null)
     if (bytes) {
       // Base64 grows by 4/3: reject before encoding so a huge picked file is not copied in memory.
-      if (bytes.length > Math.floor((BG_IMAGE_MAX * 3) / 4)) {
+      if (bytes.length > BG_IMAGE_MAX_BYTES) {
         Toast.Error(T("settings.bgImageTooLarge"))
         return
       }
@@ -334,8 +336,9 @@ export function createSettings(wb: Workbench) {
         }),
       )
     const version = [
-      "s4",
-      changed.Version(),
+      "s5",
+      settingsChanged.Version(),
+      wb.beam.preview,
       pillOn.Version(),
       footerOn.Version(),
       speedOn.Version(),
@@ -359,7 +362,8 @@ export function createSettings(wb: Workbench) {
     return view.Memo("workbench-settings", version, () => {
       const bg = bgImage.Get().trim()
       const picked = isBgImageRef(bg)
-      const bgLabel = picked ? T("settings.bgImagePicked") : shortPath(bg, 44)
+      const embedded = bg.startsWith("data:")
+      const bgLabel = picked || embedded ? T("settings.bgImagePicked") : shortPath(bg, 44)
       const beamDisabled = !beamOn.Get() || lightMode.Get()
       return ui.col({ w: "full", maxW: 720, gap: 16, pb: 24 }, [
         ui.settingsList({ title: T("settings.appearanceGroup") }, [
@@ -384,7 +388,7 @@ export function createSettings(wb: Workbench) {
               id: "bgImage",
               title: T("settings.bgImage"),
               description: bg ? T("settings.bgImageCurrent", { path: bgLabel }) : T("settings.bgImageDesc"),
-              help: bg && !picked && bgLabel !== bg ? bg : undefined,
+              help: bg && !picked && !embedded && bgLabel !== bg ? bg : undefined,
             },
             ui.row({ gap: 6, align: "center", wrap: true }, [
               ui.button({

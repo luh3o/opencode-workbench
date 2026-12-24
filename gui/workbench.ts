@@ -94,6 +94,7 @@ export function createWorkbench(ctx: WindowContext) {
   const { Server, Servers, Sessions, Models, Layout, Store, I18n, System, Tabs, Shaders, App, Popover, Timeline, Dialog, Toast, Images, Workspace } = ctx.services
   const changed = ctx.CreateSignal()
   const dataChanged = ctx.CreateSignal()
+  const settingsChanged = ctx.CreateSignal()
   const bgImageChanged = ctx.CreateSignal()
   const pillOn = Store.Value<boolean>("pill", true)
   const footerOn = Store.Value<boolean>("footer", true)
@@ -195,10 +196,12 @@ export function createWorkbench(ctx: WindowContext) {
         beamPreviewTimer = null
         beam.preview = false
         syncBeam()
+        settingsChanged.Fire()
         changed.Fire()
       })
     }
     syncBeam()
+    settingsChanged.Fire()
     changed.Fire()
   }
 
@@ -268,8 +271,8 @@ export function createWorkbench(ctx: WindowContext) {
     ])
   }
 
-  function toneFor(ratio: number): "success" | "accent" | "warning" | "danger" {
-    return ratio >= 0.9 ? "danger" : ratio >= 0.75 ? "warning" : ratio >= 0.4 ? "accent" : "success"
+  function toneFor(ratio: number): "success" | "warning" | "danger" {
+    return ratio >= 0.9 ? "danger" : ratio >= 0.5 ? "warning" : "success"
   }
 
   function recentRow(view: View, s: RawSession): UiNode {
@@ -367,7 +370,7 @@ export function createWorkbench(ctx: WindowContext) {
 
   return {
     ctx, Server, Servers, Sessions, Models, Layout, Store, I18n, System, Tabs, Shaders, App, Popover, Timeline, Dialog, Toast, Images, Workspace,
-    changed, dataChanged, RANGES, activityKey,
+    changed, dataChanged, settingsChanged, RANGES, activityKey,
     pillOn, footerOn, speedOn, beamOn, beamPalette, beamSpeed, beamThickness, beamTarget, beamStyle,
     summaryCards, lightMode, notifyDone, budgetDaily, budgetMonthly,
     bgImage, bgOpacity, density, dense,

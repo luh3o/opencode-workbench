@@ -275,6 +275,7 @@
   "budget.line": "{{label}} {{percent}} · {{spent}}/{{limit}}",
   "budget.day": "Ngân sách ngày",
   "budget.month": "Ngân sách tháng",
+  "budget.unavailable": "{{label}} · chưa có số tiền đã dùng",
   "settings.lightMode": "Chế độ nhẹ",
   "settings.lightModeDesc": "Tắt viền sáng động và giảm cỡ ảnh nền cho nhẹ máy; hiệu ứng tự dừng khi cửa sổ bị ẩn.",
   "settings.notifyDone": "Báo khi phiên nền xong",

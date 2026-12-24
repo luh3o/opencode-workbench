@@ -408,6 +408,12 @@ test("setup registers every contribution and loads paginated overview", async ()
   assert.equal(find(ring.spec.render(h.view, { sessionId: "high", directory: "D:/", compact: false }), (node) => node.kind === "progressCircle").props.progress, "status-warning")
   h.state.sessions.set("full", { id: "full", version: 1, cost: 0, usage: { input: 950, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }, usageProviderId: "p", usageModelId: "m" })
   assert.equal(find(ring.spec.render(h.view, { sessionId: "full", directory: "D:/", compact: false }), (node) => node.kind === "progressCircle").props.progress, "status-danger")
+
+  // The session card bar uses the same 50%/90% thresholds as the ring.
+  h.state.sessions.set("mid", { id: "mid", version: 1, cost: 0, usage: { input: 550, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }, usageProviderId: "p", usageModelId: "m" })
+  find(panel.spec.render(h.view, { sessionId: "mid", directory: "D:/" }), (node) => node.kind === "tabs").props.onChange({ value: "session" })
+  const midPanel = panel.spec.render(h.view, { sessionId: "mid", directory: "D:/" })
+  assert.equal(find(midPanel, (node) => node.kind === "progressBar").props.tone, "warning")
 })
 
 test("pill and footer toggles take effect, including changes from another window", async () => {
@@ -2731,9 +2737,11 @@ test("today cost and the 14-day chart follow message-level daily stats", async (
   const recent = makeSession({ id: "s1", cost: 13.57, time: { created: NOW - 1000, updated: NOW - 1000 } })
   const h = harness([recent])
   const today = Math.floor((NOW + OFFSET * 1000) / DAY)
+  let failHistory = true
   h.state.sessionStats = (path: string) => {
     const url = new URL("http://x" + path)
     const day = Math.round((Number(url.searchParams.get("from")) + OFFSET * 1000) / DAY)
+    if (failHistory && day === today - 1) return { ok: false, status: 503, json: null, error: "temporarily unavailable" }
     const cost = day === today ? 3.22 : day === today - 1 ? 10.35 : 0
     return {
       ok: true, status: 200,
@@ -2756,6 +2764,10 @@ test("today cost and the 14-day chart follow message-level daily stats", async (
   find(tree, (node) => node.kind === "tabs").props.onChange({ value: "overview" })
   tree = panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
   await flush()
+  failHistory = false
+  h.state.now = NOW + 10000
+  panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
+  await flush()
   tree = panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
   const chart = find(tree, (node) => node.kind === "chart")
   assert.equal(chart.props.labels.length, 14)
@@ -2770,10 +2782,55 @@ test("today cost and the 14-day chart follow message-level daily stats", async (
   assert.ok(todayTexts.filter((text) => text === "$3.22").length >= 2, "Today tile and total cost agree")
   assert.equal(todayTexts.filter((text) => text === "950").length >= 1, true, "Today filter uses message-level tokens")
   assert.equal(todayTexts.includes(vi["overview.byProvider"]), false)
+  find(tree, (node) => node.kind === "button" && node.props.text === vi["report.exportCsv"]).props.onPress({})
+  await flush()
+  assert.match(h.state.downloads[0].content, /^total,,2,3\.22,950,/m)
+  assert.match(h.state.downloads[0].content, /^day,[^,]+,,10\.35,,/m)
+
+  // The quick overview popover shows the same message-level Today totals as the panel.
+  const quick = contribution(h, "popover", (spec: any) => spec.id === "quick-overview")
+  const quickTexts = texts(quick.spec.render(h.view, {}))
+  assert.ok(quickTexts.includes("$3.22"), "quick overview uses today's message-level cost")
+  assert.ok(!quickTexts.includes("$13.57"), "quick overview does not charge the whole session to today")
+})
+
+test("daily history retries after a transient network failure without another event", async () => {
+  const h = harness([makeSession({ id: "s1", cost: 13.57, time: { created: NOW - 1000, updated: NOW - 1000 } })])
+  const today = Math.floor((NOW + OFFSET * 1000) / DAY)
+  let fail = true
+  h.state.sessionStats = (path: string) => {
+    const url = new URL("http://x" + path)
+    const day = Math.round((Number(url.searchParams.get("from")) + OFFSET * 1000) / DAY)
+    if (fail && day === today - 1) return { ok: false, status: 0, json: null, error: "network down" }
+    return { ok: true, status: 200, json: { data: { cost: day === today ? 3.22 : day === today - 1 ? 10.35 : 0, tokens: {}, sessions: 1 } }, error: "" }
+  }
+  setup(h.ctx)
+  await flush()
+  await flush()
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const render = () => panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" })
+  find(render(), (node) => node.kind === "tabs").props.onChange({ value: "overview" })
+  render()
+  await flush()
+  assert.ok(delayed.length >= 1, "a failed history load schedules a retry")
+  fail = false
+  h.state.now = NOW + 10000
+  for (const run of delayed.splice(0)) run()
+  render()
+  await flush()
+  const chart = find(render(), (node) => node.kind === "chart")
+  assert.equal(chart.props.labels.length, 14)
+  assert.deepEqual(chart.props.series[0].values.slice(-2), [10.35, 3.22])
 })
 
 test("budget chips, light mode and a hidden window pause expensive effects", async () => {
-  const h = harness([makeSession({ id: "s1", cost: 8, time: { created: NOW, updated: NOW } })])
+  const h = harness([makeSession({ id: "s1", cost: 48, time: { created: Date.UTC(2026, 10, 30), updated: NOW } })])
+  const monthStart = Date.UTC(2026, 11, 1) - OFFSET * 1000
+  h.state.sessionStats = (path: string) => {
+    const params = new URL("http://x" + path).searchParams
+    const monthly = Number(params.get("from")) === monthStart && Number(params.get("to")) === NOW
+    return { ok: true, status: 200, json: { data: { cost: monthly ? 9 : 8 } }, error: "" }
+  }
   h.state.sessions.set("s1", { id: "s1", title: "Work", serverId: "local", directory: "D:/proj", version: 1 })
   h.state.routed = { id: "s1", busy: true, status: "busy", version: 1 }
   setup(h.ctx)
@@ -2791,7 +2848,9 @@ test("budget chips, light mode and a hidden window pause expensive effects", asy
   assert.equal(find(over, (node) => node.kind === "text").props.color, "status-danger")
   h.stores.budgetDaily.Set(0)
   h.stores.budgetMonthly.Set(10)
-  assert.ok(texts(render()).some((text: string) => text.includes(vi["budget.month"])), "monthly budget uses this month's cost")
+  assert.ok(texts(render()).some((text: string) => text.includes(vi["budget.month"]) && !text.includes("%")))
+  await flush()
+  assert.ok(texts(render()).some((text: string) => text.includes(vi["budget.month"]) && text.includes("90%")), "monthly budget uses only charges since local month start")
   h.stores.budgetMonthly.Set(0)
   assert.ok(!texts(render()).some((text: string) => text.includes(vi["budget.day"]) || text.includes(vi["budget.month"])))
 
@@ -2805,6 +2864,37 @@ test("budget chips, light mode and a hidden window pause expensive effects", asy
   assert.equal(activeShader(), undefined, "hidden window withdraws the beam")
   h.state.visibility.Fire(true)
   assert.ok(activeShader(), "showing the window restores the beam")
+})
+
+test("daily budget falls back to session cost when message-level stats are unavailable", async () => {
+  const h = harness([makeSession({ id: "s1", cost: 4, time: { created: NOW, updated: NOW } })])
+  h.state.sessions.set("s1", { id: "s1", title: "Work", serverId: "local", directory: "D:/proj", version: 1 })
+  h.state.routed = { id: "s1", busy: true, status: "busy", version: 1 }
+  setup(h.ctx)
+  await flush()
+  h.stores.budgetDaily.Set(5)
+  const workspace = contribution(h, "slot", (spec: any) => spec.id === "composer-workspace-progress")
+  const shown = texts(workspace.spec.render(h.view, { sessionId: "s1" }))
+  assert.ok(shown.some((text: string) => text.includes(vi["budget.day"]) && text.includes("80%")), "daily budget matches the Today tile fallback")
+})
+
+test("background image at the size limit exports and imports again", async () => {
+  const h = harness([])
+  h.stores.bgImage = makeStore("@plugin/bg-image.png")
+  h.state.dataFiles["bg-image.png"] = new Uint8Array(2999976)
+  setup(h.ctx)
+  await flush()
+  const page = contribution(h, "settingsPage", (spec: any) => spec.id === "workbench")
+  const press = (key: string) => find(page.spec.render(h.view, {}), (node) => node.kind === "button" && node.props.text === vi[key]).props.onPress({})
+  await press("settings.export")
+  const exported = JSON.parse(h.state.clipboard)
+  assert.ok(exported.bgImage.length <= 4000000)
+  h.stores.bgImage.Set("")
+  h.state.confirm = true
+  h.state.prompt = JSON.stringify(exported)
+  await press("settings.import")
+  assert.equal(h.state.toastError, undefined, "a full-size exported image imports again")
+  assert.equal(h.stores.bgImage.Get(), "@plugin/bg-image.png")
 })
 
 test("history search can be stopped mid-run", async () => {

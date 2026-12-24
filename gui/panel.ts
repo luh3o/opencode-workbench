@@ -164,9 +164,9 @@ export function createPanel(wb: Workbench, deps: { overview: Overview; speed: Sp
   }
   function overviewTab(view: View, projects?: Resource<ProjectInfo[]>): UiNode {
     const overview = currentOverview()
-    const summary = buildSummary(Math.max(10, overview.sessions.length))
+    const summary = buildSummary()
     const daily = liveDailyCosts()
-    if (!daily || !daily.history) ensureDailyHistory()
+    ensureDailyHistory()
     const useTokens = overviewMetric === "tokens"
     const hasHistory = !!(daily && daily.history && daily.values.length > 0)
     const chart = hasHistory
@@ -195,13 +195,6 @@ export function createPanel(wb: Workbench, deps: { overview: Overview; speed: Sp
       day: T("report.day"), name: T("report.name"),
     }
     const stamp = String(dayIndex(System.Now(), System.UtcOffset(System.Now())))
-    const exportReport = (kind: "csv" | "md") => {
-      const name = "workbench-" + wb.range + "-" + stamp + "." + kind
-      const content = kind === "csv"
-        ? summaryCsv(summary)
-        : summaryMarkdown(summary, reportLabels, T("range." + wb.range), new Date(System.Now()).toLocaleString(I18n.Locale().id))
-      void saveReport(name, content)
-    }
     const todayCost = daily && daily.today ? daily.today.cost : todaySummary()?.cost
     const todayStats = wb.range === "today" && daily && daily.today ? daily.today : null
     const totals = todayStats
@@ -217,6 +210,22 @@ export function createPanel(wb: Workbench, deps: { overview: Overview; speed: Sp
       }).length
       return { key: m.providerID + "/" + m.modelID, name: modelName(m.providerID, m.modelID), sessions, cost: m.cost, usage: m.usage, cacheHit: cacheHitRate(m.usage) }
     }).sort((a, b) => b.cost - a.cost) : []
+    const exportReport = (kind: "csv" | "md") => {
+      const name = "workbench-" + wb.range + "-" + stamp + "." + kind
+      const report = {
+        ...summary,
+        ...totals,
+        models: todayStats ? todayModelRows : summary.models,
+        providers: todayStats ? [] : summary.providers,
+        agents: todayStats ? [] : summary.agents,
+        projects: todayStats ? [] : summary.projects,
+        daily: hasHistory && daily ? { labels: daily.labels, values: daily.values } : summary.daily,
+      }
+      const content = kind === "csv"
+        ? summaryCsv(report)
+        : summaryMarkdown(report, reportLabels, T("range." + wb.range), new Date(System.Now()).toLocaleString(I18n.Locale().id))
+      void saveReport(name, content)
+    }
     const rowsFor = (list: Summary["models"] | Summary["providers"]) => list.slice(0, 10).map((m) => ({
       key: m.key,
       name: m.name,
@@ -242,7 +251,7 @@ export function createPanel(wb: Workbench, deps: { overview: Overview; speed: Sp
     ]) : null
     const rows = rowsFor(todayStats ? todayModelRows : summary.models)
     return ui.col({ w: "full", gap: 10 }, [
-      historySearchCard(view, summary.recent),
+      historySearchCard(view, summary.count, () => buildSummary(overview.sessions.length).recent),
       ui.segmented({
         items: RANGES.map((r) => ({ id: r, label: T("range." + r) })),
         value: wb.range,

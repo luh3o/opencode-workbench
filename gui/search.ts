@@ -195,7 +195,7 @@ export function createSearch(wb: Workbench) {
     if (target && routed?.id === target.id && routed.serverId === target.serverId) jumpToMessage(routed, target.messageId)
   })
 
-  function historySearchCard(view: View, recent: RawSession[]): UiNode {
+  function historySearchCard(view: View, sessionCount: number, searchSessions: () => RawSession[]): UiNode {
     const server = Servers.Current()
     const query = historyEditor.Text().replace(/\s+/g, " ").trim().toLowerCase()
     const state = historySearch?.server === server ? historySearch : null
@@ -218,9 +218,9 @@ export function createSearch(wb: Workbench) {
       }
     }
     async function run(more = false): Promise<void> {
-      if (!server || !query || !recent.length || historySearch?.loading) return
+      if (!server || !query || !sessionCount || historySearch?.loading) return
       if (more && (!state || historySearch !== state)) return
-      const search = more && state ? state : { server, sessions: recent, offset: 0, scanned: 0, loading: false, cancelled: false, failures: 0, groups: [] as HistoryGroup[] }
+      const search = more && state ? state : { server, sessions: searchSessions(), offset: 0, scanned: 0, loading: false, cancelled: false, failures: 0, groups: [] as HistoryGroup[] }
       historySearch = search
       search.cancelled = false
       search.loading = true
@@ -258,7 +258,7 @@ export function createSearch(wb: Workbench) {
             ui.text(T("history.progress", { done: state.scanned, total: state.sessions.length }), { size: 11, color: "text-weak", tabular: true }),
           ])
         : ui.button({ text: T("history.run"), size: "small", variant: "outline",
-          disabled: !query || !server || !recent.length, onPress: view.Handler(() => { void run() }) }),
+           disabled: !query || !server || !sessionCount, onPress: view.Handler(() => { void run() }) }),
       state && !state.loading && !state.cancelled && state.offset < state.sessions.length ? ui.button({
         text: T("history.more"), size: "small", variant: "outline", onPress: view.Handler(() => { void run(true) }),
       }) : null,

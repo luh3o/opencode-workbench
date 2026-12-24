@@ -275,6 +275,7 @@
   "budget.line": "{{label}} {{percent}} · {{spent}}/{{limit}}",
   "budget.day": "Daily budget",
   "budget.month": "Monthly budget",
+  "budget.unavailable": "{{label}} · spending unavailable",
   "settings.lightMode": "Light mode",
   "settings.lightModeDesc": "Turns off the animated beam and shrinks background images to keep the app lighter; effects also pause while the window is hidden.",
   "settings.notifyDone": "Notify when a background session finishes",

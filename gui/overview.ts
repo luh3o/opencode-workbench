@@ -249,12 +249,29 @@ export function createOverview(wb: Workbench, hooks: { syncSpeed?: (force: boole
   }
 
   function liveDailyCosts(): DailyCostState | null {
-    return dailyCosts.status === "ready" && dailyCosts.key === dailyKey() ? dailyCosts : null
+    return dailyCosts.loadedAt && dailyCosts.key === dailyKey() ? dailyCosts : null
+  }
+
+  function localMidnight(day: number): number {
+    const guess = day * DAY_MS - System.UtcOffset(day * DAY_MS) * 1000
+    return day * DAY_MS - System.UtcOffset(guess) * 1000
+  }
+
+  async function rangeStats(from: number, to: number, server: string | null) {
+    const path = `/api/experimental/session/stats?from=${from}&to=${to}&timezone=UTC&tools=none`
+    const res = await Server.RequestAsync<any>("GET", path, undefined, { server: server ?? undefined })
+    if (!res.ok && (res.status >= 500 || res.status === 429 || res.status === 408 || res.status === 0)) {
+      throw new Error(res.error || "HTTP " + res.status)
+    }
+    const data = res.ok ? res.json?.data : null
+    const cost = data && typeof data === "object" && !Array.isArray(data) ? data.cost : null
+    return cost != null && Number.isFinite(Number(cost)) ? { ...data, cost: Number(cost) } : null
   }
 
   // Daily cost comes from the server's message-level stats so a session spanning days is split by when each step happened.
   // Boundaries are local midnights; timezone=UTC only affects the unused activity grouping, not the range sum.
-  let dailyHistoryAsked = ""
+  let historyRetryKey = ""
+  let historyRetryAt = 0
   async function loadDailyCosts(full: boolean, wantHistory = false): Promise<void> {
     if (!Server.IsLive()) return
     const now = System.Now()
@@ -264,33 +281,23 @@ export function createOverview(wb: Workbench, hooks: { syncSpeed?: (force: boole
     const key = [server, today].join("|")
     const previous = dailyCosts
     const sameKey = previous.key === key
-    const refetchAll = wantHistory || (full && sameKey && previous.history)
+    if (sameKey && previous.status === "loading") return
+    const refetchAll = wantHistory || (full && sameKey && previous.history && (historyRetryKey !== key || now >= historyRetryAt))
     if (!refetchAll && sameKey && previous.status === "ready" && now - previous.loadedAt < 4000) return
     const request = ++dailyCostRequest
     const allDays: number[] = []
     for (let i = 13; i >= 0; i--) allDays.push(today - i)
     const days = refetchAll ? allDays : [today]
-    const next: DailyCostState = { ...previous, key, status: "loading", history: sameKey ? previous.history : false, loadedAt: previous.loadedAt }
+    const cached = sameKey ? previous : emptyDailyCosts
+    const next: DailyCostState = { ...cached, key, status: "loading" }
     dailyCosts = next
     if (previous.status === "error") changed.Fire()
+    let retryHistory = false
     try {
-      // Local midnight per day from that day's own offset, so a DST change does not shift earlier buckets.
-      const localMidnight = (day: number) => {
-        const guess = day * DAY_MS - System.UtcOffset(day * DAY_MS) * 1000
-        return day * DAY_MS - System.UtcOffset(guess) * 1000
-      }
-      const results = await Promise.all(days.map(async (day) => {
-        const from = localMidnight(day)
-        const to = localMidnight(day + 1)
-        const path = `/api/experimental/session/stats?from=${from}&to=${to}&timezone=UTC&tools=none`
-        const res = await Server.RequestAsync<any>("GET", path, undefined, { server: server ?? undefined })
-        const data = res.ok && res.json ? res.json.data : null
-        const cost = data && typeof data === "object" && !Array.isArray(data) ? Number(data.cost) : NaN
-        return Number.isFinite(cost) ? { ...data, cost } : null
-      }))
+      const results = await Promise.all(days.map((day) => rangeStats(localMidnight(day), localMidnight(day + 1), server)))
       if (request !== dailyCostRequest) return
       if (results.some((r) => !r)) {
-        dailyCosts = { ...previous, key, status: "error", history: sameKey ? previous.history : false }
+        dailyCosts = { ...cached, key, status: "error" }
       } else {
         const values = refetchAll
           ? results.map((r) => r!.cost)
@@ -331,7 +338,19 @@ export function createOverview(wb: Workbench, hooks: { syncSpeed?: (force: boole
       }
     } catch {
       if (request !== dailyCostRequest) return
-      dailyCosts = { ...previous, key, status: "error", history: sameKey ? previous.history : false }
+      dailyCosts = { ...cached, key, status: "error" }
+      retryHistory = refetchAll
+    }
+    if (refetchAll) {
+      if (dailyCosts.status === "error") {
+        historyRetryKey = key
+        historyRetryAt = System.Now() + 10000
+        if (retryHistory) task.delay(10, () => {
+          if (dailyKey() === key) dataChanged.Fire()
+        })
+      } else if (historyRetryKey === key) {
+        historyRetryKey = ""
+      }
     }
     changed.Fire()
     dataChanged.Fire()
@@ -341,9 +360,8 @@ export function createOverview(wb: Workbench, hooks: { syncSpeed?: (force: boole
     if (!Server.IsLive()) return
     const now = System.Now()
     const key = [Servers.Current(), dayIndex(now, System.UtcOffset(now))].join("|")
-    if (dailyCosts.key === key && (dailyCosts.history || dailyCosts.status === "loading")) return
-    if (dailyHistoryAsked === key) return
-    dailyHistoryAsked = key
+    if (dailyCosts.key === key && dailyCosts.status === "loading") return
+    if (historyRetryKey === key ? now < historyRetryAt : dailyCosts.key === key && dailyCosts.history) return
     void loadDailyCosts(false, true)
   }
 
@@ -370,35 +388,34 @@ export function createOverview(wb: Workbench, hooks: { syncSpeed?: (force: boole
     todayCache = { overview, day: today, value }
     return value
   }
-  let monthCache: { overview: OverviewState; month: number; value: { cost: number; tokens: number; sessions: number } | null } | null = null
-  function localMonth(at: number, offset: number): number {
-    const d = new Date(at + offset * 1000)
-    return d.getUTCFullYear() * 12 + d.getUTCMonth()
-  }
-  /** Cost and tokens of root sessions whose last activity falls in the current local calendar month. */
-  function monthSummary(): { cost: number; tokens: number; sessions: number } | null {
-    const overview = currentOverview()
-    if (!overview.loadedAt) return null
+  let monthCost: { key: string; cost: number | null; pending: boolean; requestedAt: number } | undefined
+  function monthlyCost(): number | null {
     const now = System.Now()
-    const month = localMonth(now, System.UtcOffset(now))
-    if (monthCache && monthCache.overview === overview && monthCache.month === month) return monthCache.value
-    const sessions = overview.sessions.filter((s) => {
-      if (s.parentID) return false
-      const at = s.time && (s.time.updated || s.time.created)
-      return !!at && localMonth(at, System.UtcOffset(at)) === month
-    })
-    const value = sessions.length === 0 ? null : (() => {
-      const t = summarize(sessions, { range: "all", now, utcOffset: (at) => System.UtcOffset(at), recentLimit: 0 })
-      return { cost: t.cost, tokens: totalTokens(t.usage), sessions: t.count }
-    })()
-    monthCache = { overview, month, value }
-    return value
+    const today = dayIndex(now, System.UtcOffset(now))
+    const monthStart = new Date(today * DAY_MS).setUTCDate(1) / DAY_MS
+    const server = Servers.Current()
+    const key = [server, monthStart].join("|")
+    const previous = monthCost?.key === key ? monthCost : undefined
+    if (!Server.IsLive()) return null
+    if (!previous || (!previous.pending && now - previous.requestedAt >= 10000)) {
+      const request = { key, cost: previous?.cost ?? null, pending: true, requestedAt: now }
+      monthCost = request
+      void rangeStats(localMidnight(monthStart), now, server).then(
+        (stats) => { request.cost = stats?.cost ?? null },
+        () => { request.cost = null },
+      ).finally(() => {
+        request.pending = false
+        request.requestedAt = System.Now()
+        if (monthCost === request && Servers.Current() === server) changed.Fire()
+      })
+    }
+    return monthCost?.cost ?? null
   }
 
   const noteDeleted = (server: string | null, id: string) => { overviewReads.get(server)?.deleted.add(id) }
   return {
     overviews, currentOverview, loadOverview, syncOverviewServer, buildSummary,
-    todaySummary, monthSummary, liveDailyCosts, getDailyCosts: () => dailyCosts, ensureDailyHistory,
+    todaySummary, monthlyCost, liveDailyCosts, getDailyCosts: () => dailyCosts, ensureDailyHistory,
     onActivity, noteDeleted, unreadCompletions, syncUnreadBadge, activityEvents,
   }
 }
