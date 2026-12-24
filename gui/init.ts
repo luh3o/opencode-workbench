@@ -4,7 +4,6 @@ import { createOverview } from "./overview.ts"
 import { createSpeed } from "./speed.ts"
 import { createSearch } from "./search.ts"
 import { createTurns } from "./turns.ts"
-import { createGit } from "./git.ts"
 import { createSettings } from "./settings.ts"
 import { createPanel } from "./panel.ts"
 import { createSlots } from "./slots.ts"
@@ -22,16 +21,13 @@ export default plugin.defineWindow((ctx) => {
 
   const overviewHooks: { syncSpeed?: (force: boolean) => void } = {}
   const overview = createOverview(wb, overviewHooks)
-  const speed = createSpeed(wb, { overviews: overview.overviews })
-  overviewHooks.syncSpeed = speed.syncSpeed
   const search = createSearch(wb)
   const turns = createTurns(wb, { jumpToMessage: search.jumpToMessage })
-  const gitHooks: { onBranchUpdated?: () => void } = {}
-  const git = createGit(wb, gitHooks)
+  const speed = createSpeed(wb, { overviews: overview.overviews, recentTurns: turns.recentTurns })
+  overviewHooks.syncSpeed = speed.syncSpeed
   const settings = createSettings(wb)
-  const panel = createPanel(wb, { overview, speed, search, turns, git })
-  const slots = createSlots(wb, { overview, speed, git, turns })
-  gitHooks.onBranchUpdated = () => slots.workspaceSlot.Refresh()
+  const panel = createPanel(wb, { overview, speed, search, turns })
+  const slots = createSlots(wb, { overview, speed, turns })
 
   for (const type of overview.activityEvents) Server.OnEvent(type, { allServers: true }).Connect((ev) => {
     const id = ev.data?.sessionID
@@ -218,7 +214,6 @@ export default plugin.defineWindow((ctx) => {
         width: 300,
         render: (view, props) => speed.speedPopover(view, props),
       }),
-      ctx.AddPopover({ id: "quick-overview", title: T("quick.title"), width: 300, render: slots.quickOverview }),
     )
   }
   registerStatic()

@@ -89,6 +89,15 @@ export function addUsage(a: Usage, b: Usage): Usage {
   };
 }
 
+/** Assistant message tokens, matching OpenCode's context panel (compaction calls excluded). */
+export function messagesUsage(messages: readonly SpeedMessage[] | undefined): Usage {
+  let total = emptyUsage();
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (message && message.type === "assistant" && message.tokens) total = addUsage(total, toUsage(message.tokens));
+  }
+  return total;
+}
+
 /** Tokens occupying the model's context window at the last step. */
 export function contextUsed(usage: Usage): number {
   return usage.input + usage.output + usage.reasoning + usage.cacheRead + usage.cacheWrite;
@@ -136,6 +145,12 @@ export function fmtCost(usd: number): string {
 export function fmtPct(ratio: number): string {
   if (!isFinite(ratio) || ratio <= 0) return "0%";
   return Math.round(ratio * 100) + "%";
+}
+
+/** Two decimals, matching OpenCode's context panel cache hit readout. */
+export function fmtCachePct(ratio: number): string {
+  if (!isFinite(ratio) || ratio <= 0) return "0.00%";
+  return (ratio * 100).toFixed(2) + "%";
 }
 
 /** Days since 1970-01-01 in the caller's local time zone. */

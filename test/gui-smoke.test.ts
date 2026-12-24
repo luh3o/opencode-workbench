@@ -27,6 +27,7 @@ const delayed: Array<() => void> = []
     delayed.push(cb)
     return { cancel() {} }
   },
+  wait: () => Promise.resolve(),
 }
 
 const vi = JSON.parse(readFileSync(new URL("../gui/locales/vi.json", import.meta.url), "utf8"))
@@ -524,7 +525,7 @@ test("activity tab prioritizes waiting sessions and opens the selected session",
   delayed.shift()!()
 })
 
-test("Desktop groups waiting child sessions and renders turn, Git, and task details", async () => {
+test("Desktop groups waiting child sessions and renders turn, task, and quota details", async () => {
   const h = harness([])
   const parent = { id: "parent", title: "Parent", status: "idle", serverId: "remote", projectId: "project+one", directory: "D:/Work tree", version: 1, messagesVersion: 4 }
   h.state.sessions.set(parent.id, parent)
@@ -541,15 +542,7 @@ test("Desktop groups waiting child sessions and renders turn, Git, and task deta
   h.ctx.services.Server.Resource = (path: string, _version: number, options: { server: string }) => {
     assert.equal(options.server, "remote")
     resources.push(path)
-    if (path.startsWith("/api/worktree?")) return { status: "ready", generation: 1,
-      json: [{ directory: "d:\\WORK TREE\\" }, { directory: "D:/Other checkout" }],
-    }
-    if (path.startsWith("/api/vcs/status?")) return { status: "ready", generation: 1, json: { data: [
-      { file: "src/example.ts", status: "modified", additions: 7, deletions: 2 },
-    ] } }
-    const data = path.startsWith("/api/vcs/branch?") ? ["topic", "origin/main"]
-      : path.startsWith("/api/vcs") ? { branch: { current: "topic" } }
-      : path.startsWith("/api/experimental/usage/limits") ? { go: {
+    const data = path.startsWith("/api/experimental/usage/limits") ? { go: {
         rolling: { percent: 92, resetsAt: 5000, limited: false },
         weekly: { percent: 100, resetsAt: 6000, limited: true },
       } } : messages
@@ -562,7 +555,9 @@ test("Desktop groups waiting child sessions and renders turn, Git, and task deta
   const render = () => panel.spec.render(h.view, { sessionId: parent.id, directory: parent.directory })
   const turnSelector = () => find(render(), (node) => node.kind === "segmented" && node.props?.items?.some((item: any) => item.id === "errors"))
   turnSelector().props.onChange({ value: "errors" })
-  assert.deepEqual(walk(render()).filter((node) => node.kind === "collapsible" && node.props.key !== "git-branches").map((node) => node.props.key), ["u2"])
+  assert.deepEqual(walk(render()).filter((node) => node.kind === "collapsible").map((node) => node.props.key), ["u2"])
+  assert.ok(!resources.some((path) => path.startsWith("/api/vcs")))
+  assert.ok(!resources.some((path) => path.startsWith("/api/worktree")))
   turnSelector().props.onChange({ value: "cost" })
   const turn = find(render(), (node) => node.kind === "collapsible")
   assert.ok(turn)
@@ -570,36 +565,6 @@ test("Desktop groups waiting child sessions and renders turn, Git, and task deta
   assert.ok(texts(turn).includes("1ms"))
   turn.props.onToggle({ open: true })
   assert.equal(find(render(), (node) => node.kind === "collapsible").props.open, true)
-  const branches = () => find(render(), (node) => node.props?.key === "git-branches")
-  assert.ok(!resources.some((path) => path.startsWith("/api/vcs/branch?")))
-  assert.ok(!resources.some((path) => path.startsWith("/api/worktree?")))
-  assert.ok(!resources.some((path) => path.startsWith("/api/vcs/status?")))
-  branches().props.onToggle({ open: true })
-  assert.ok(texts(branches()).includes(vi["git.current"]))
-  assert.ok(resources.includes("/api/vcs/branch?location%5Bdirectory%5D=D%3A%2FWork%20tree"))
-  assert.ok(resources.includes("/api/worktree?projectID=project%2Bone"))
-  assert.ok(texts(branches()).includes("D:/Other checkout"))
-  const currentWorktree = find(branches(), (node) => node.props?.key === "d:/work tree")
-  assert.ok(texts(currentWorktree).includes("D:/Work tree"))
-  assert.equal(find(currentWorktree, (node) => node.kind === "badge").props.text, vi["git.currentWorktree"])
-  assert.ok(!texts(branches()).includes("d:\\WORK TREE\\"))
-  assert.ok(resources.includes("/api/vcs/status?location%5Bdirectory%5D=D%3A%2FWork%20tree"))
-  assert.ok(texts(branches()).includes("src/example.ts"))
-  assert.ok(texts(branches()).includes("+7 -2"))
-  const changedFile = find(branches(), (node) => node.kind === "row" && node.children?.some((child: any) => child?.text === "src/example.ts"))
-  assert.equal(find(changedFile, (node) => node.kind === "badge").props.text, vi["git.state.modified"])
-  find(branches(), (node) => node.props?.key === "git-branch-search").props.editor.SetText(" ORIGIN ")
-  assert.ok(texts(branches()).includes("origin/main"))
-  assert.ok(!texts(branches()).includes("topic"))
-
-  // Worktree rows copy the folder path and can open a fresh draft session there.
-  const otherWorktree = find(branches(), (node) => node.props?.key === "d:/other checkout")
-  const worktreeButtons = walk(otherWorktree).filter((node) => node.kind === "button")
-  worktreeButtons.find((node) => node.props.text === vi["git.copy"]).props.onPress({})
-  assert.equal(h.state.clipboard, "D:/Other checkout")
-  h.state.tabs.length = 0
-  worktreeButtons.find((node) => node.props.text === vi["git.openSession"]).props.onPress({})
-  assert.deepEqual(h.state.tabs.at(-1), { directory: "D:/Other checkout", server: "remote", focus: true })
 
   find(render(), (node) => node.kind === "tabs").props.onChange({ value: "activity" })
   const activity = render()
@@ -612,10 +577,8 @@ test("Desktop groups waiting child sessions and renders turn, Git, and task deta
   const slot = contribution(h, "slot", (spec: any) => spec.id === "composer-workspace-progress")
   const composer = renderSlot(h, slot, { sessionId: parent.id })
   assert.ok(texts(composer).includes("D:/Work tree"))
-  assert.ok(texts(composer).includes("topic"))
   assert.ok(texts(composer).some((value: string) => value.includes("0/1") && value.includes("Check Windows")))
   assert.ok(texts(composer).some((value: string) => value.includes(vi["quota.weekly"]) && value.includes("100%")))
-  assert.ok(resources.includes("/api/vcs?location%5Bdirectory%5D=D%3A%2FWork%20tree"))
 
   // Completed checklists no longer show a progress pill; the workspace pill stays.
   messages[2].content[0].state.input.todos = [{ status: "completed", content: "Check Windows" }]
@@ -691,22 +654,10 @@ test("completed background sessions are counted once and cleared when opened", a
   const tabs = () => find(render(), (node) => node.kind === "tabs")
   const shortcut = contribution(h, "slot", (spec: any) => spec.id === "workbench-usage-shortcut")
   assert.equal(shortcut.spec.at, "titlebar.end")
-  const quick = contribution(h, "popover", (spec: any) => spec.id === "quick-overview")
-  const quickView = () => quick.spec.render(h.view, {})
-  const trigger = () => find(renderSlot(h, shortcut, {}), (node) => node.props?.key === "workbench-quick-overview-anchor")
-  const openTab = (label: string) => find(quickView(), (node) => node.kind === "button" && node.props.text === label).props.onPress({})
+  const trigger = () => find(renderSlot(h, shortcut, {}), (node) => node.props?.key === "workbench-usage-shortcut")
   trigger().props.onPress({})
-  assert.deepEqual(h.state.popovers.at(-1), {
-    id: "quick-overview", anchorKey: "workbench-quick-overview-anchor", triggerKey: "workbench-quick-overview-anchor",
-    side: "bottom", align: "end", gap: 6,
-  })
-  assert.ok(texts(quickView()).includes(vi["quick.title"]))
-  assert.ok(texts(quickView()).includes("$7.00"))
-  assert.ok(texts(quickView()).includes("42"))
-  openTab(vi["tab.overview"])
-  assert.equal(h.state.popoverClosed, 1)
+  assert.deepEqual(h.state.layout.at(-1), ["panel", "usage"])
   assert.equal(tabs().props.value, "overview")
-  assert.equal(h.state.badges.at(-1), 0)
   success(current.id)
   assert.equal(h.state.notifications.length, 0, "the open session does not notify")
   success(background.id)
@@ -721,10 +672,8 @@ test("completed background sessions are counted once and cleared when opened", a
   const badge = trigger()
   assert.equal(badge.props.text, "1")
   badge.props.onPress({})
-  assert.ok(texts(quickView()).includes(vi["activity.completed"]))
-  openTab(vi["tab.activityShort"])
-  assert.equal(h.state.popoverClosed, 2)
   assert.deepEqual(h.state.layout.at(-1), ["panel", "usage"])
+  assert.equal(tabs().props.value, "activity")
   assert.ok(texts(render()).includes(vi["activity.completed"]))
   find(render(), (node) => node.props?.label === "Back").props.onPress({})
   assert.equal(h.state.tabs.at(-1).sessionId, "back")
@@ -1169,10 +1118,45 @@ test("panel renders session details, overview, range filter, stale error and emp
   assert.equal(menu.props.maxH, 520)
   assert.ok(texts(menu).includes(vi["pill.title"]))
   assert.ok(texts(menu).includes("Model One"))
-  assert.ok(texts(menu).includes("84%"), "cache hit uses the cumulative overview tokens")
+  assert.ok(texts(menu).includes("84.21%"), "cache hit uses the cumulative overview tokens")
   assert.ok(!texts(menu).includes("99%"), "not the last-step usage rate")
   assert.ok(texts(pop.spec.render(h.view, { data: { sessionId: "missing" } })).includes(vi["session.noSession"]))
   assert.equal(pop.spec.width, 300)
+})
+
+test("session cache hit ignores compaction usage included in overview totals", async () => {
+  const h = harness([makeSession({
+    id: "s1",
+    cost: 2,
+    tokens: { input: 672019, output: 31019, reasoning: 49102, cache: { read: 7372800, write: 0 } },
+  })])
+  h.state.sessions.set("s1", {
+    id: "s1",
+    version: 1,
+    cost: 2,
+    usage: { input: 517, output: 80, reasoning: 28, cacheRead: 205312, cacheWrite: 0 },
+    usageProviderId: "p",
+    usageModelId: "m",
+  })
+  h.state.models.set("p/m", { modelName: "Model", providerName: "Prov", contextLimit: 256000 })
+  const messages = [
+    { type: "assistant", tokens: { input: 522276, output: 18064, reasoning: 49101, cache: { read: 7372544, write: 0 } } },
+    { type: "compaction", tokens: { input: 149743, output: 3038, reasoning: 1, cache: { read: 256, write: 0 } } },
+  ]
+  h.ctx.services.Server.Resource = (path: string) =>
+    path.includes("/message")
+      ? { status: "ready", generation: 2, json: { data: messages } }
+      : { status: "ready", generation: 1, json: { data: null } }
+  setup(h.ctx)
+  await flush()
+
+  const pop = contribution(h, "popover", (spec: any) => spec.id === "context")
+  const popTexts = texts(pop.spec.render(h.view, { data: { sessionId: "s1" } }))
+  assert.ok(popTexts.includes("93.38%"), "popover matches OpenCode's message-level cache hit")
+  assert.ok(!popTexts.includes("91.65%"), "not the session total inflated by compaction")
+  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
+  const panelTexts = texts(panel.spec.render(h.view, { sessionId: "s1", directory: "D:/" }))
+  assert.ok(panelTexts.includes("93.38%"), "session tab cache tile uses the same message-level rate")
 })
 
 test("overview loads nothing when the server is offline and reports the error", async () => {
@@ -2397,66 +2381,6 @@ test("turn log filters by model and time range", async () => {
   assert.ok(texts(render()).includes(vi["turn.noErrors"]))
 })
 
-test("Git status loads a file diff only after expanding that file", async () => {
-  const h = harness([])
-  h.state.sessions.set("s1", { id: "s1", title: "S", status: "idle", serverId: "local", directory: "D:/Work", version: 1, messagesVersion: 1 })
-  h.state.diffStatus = "ready"
-  const resources: string[] = []
-  const statusVersions: any[] = []
-  const diffVersions: any[] = []
-  h.ctx.services.Server.Resource = (path: string, version: any) => {
-    resources.push(path)
-    if (path.startsWith("/api/vcs/status?")) {
-      statusVersions.push(version)
-      return { status: "ready", generation: 1, json: { data: [
-        { file: "src/example.ts", status: "modified", additions: 7, deletions: 2 },
-      ] } }
-    }
-    if (path.startsWith("/api/vcs/diff")) {
-      diffVersions.push(version)
-      if (h.state.diffStatus === "error") return { status: "error", generation: 1, json: null }
-      return { status: "ready", generation: 1, json: { data: [
-        { file: "src/example.ts", patch: "@@ -1 +1 @@\n-old\n+new", additions: 1, deletions: 1, status: "modified" },
-      ] } }
-    }
-    if (path.startsWith("/api/vcs/branch?")) return { status: "ready", generation: 1, json: { data: ["main"] } }
-    if (path.startsWith("/api/worktree?")) return { status: "ready", generation: 1, json: [] }
-    if (path.startsWith("/api/vcs?")) return { status: "ready", generation: 1, json: { branch: { current: "main" } } }
-    return { status: "ready", generation: 1, json: { data: [] } }
-  }
-  setup(h.ctx)
-  await flush()
-
-  const panel = contribution(h, "panel", (spec: any) => spec.id === "usage")
-  const render = () => panel.spec.render(h.view, { sessionId: "s1", directory: "D:/Work" })
-  find(render(), (node) => node.props?.key === "git-branches").props.onToggle({ open: true })
-  assert.ok(!resources.some((path) => path.startsWith("/api/vcs/diff")))
-  const fileRow = () => find(render(), (node) => node.kind === "row" && node.props?.label === "src/example.ts")
-  fileRow().props.onPress({})
-  const opened = render()
-  assert.ok(resources.includes("/api/vcs/diff?location%5Bdirectory%5D=D%3A%2FWork"))
-  const code = find(opened, (node) => node.kind === "code")
-  assert.ok(code)
-  assert.equal(code.props.content, "@@ -1 +1 @@\n-old\n+new")
-  assert.equal(code.props.language, "diff")
-
-  fileRow().props.onPress({})
-  assert.equal(find(render(), (node) => node.kind === "code"), undefined)
-  const diffCountAfterClose = diffVersions.length
-  render()
-  assert.equal(diffVersions.length, diffCountAfterClose, "collapsing stops requesting the diff")
-
-  // Cache keys follow session activity, not only branch events.
-  assert.ok(String(statusVersions.at(-1)).endsWith(":1"))
-  h.state.sessions.set("s1", { id: "s1", title: "S", status: "idle", serverId: "local", directory: "D:/Work", version: 2, messagesVersion: 1 })
-  render()
-  assert.ok(String(statusVersions.at(-1)).endsWith(":2"))
-
-  h.state.diffStatus = "error"
-  fileRow().props.onPress({})
-  assert.ok(texts(render()).includes(vi["git.diffUnavailable"]))
-})
-
 test("14-day daily stats keep local midnights across a clock change", async () => {
   const now = Date.UTC(2026, 3, 5, 12, 0, 0)
   const changeAt = now - 5 * DAY
@@ -2689,6 +2613,28 @@ test("background image layer resolves workspace paths, URLs and respects opacity
   await flush()
   assert.deepEqual(find(render(), (node) => node.kind === "image").props.image, { image: "load:data:image/png;base64,AQID" })
 
+  // Large images encode and decode across yielded chunks without changing the bytes.
+  const big = Uint8Array.from({ length: 60004 }, (_, i) => (i * 7) & 255)
+  h.state.dataFiles["bg-image.png"] = big
+  h.stores.bgImage.Set("")
+  h.stores.bgImage.Set("@plugin/bg-image.png")
+  assert.equal(render(), null)
+  await flush()
+  assert.deepEqual(find(render(), (node) => node.kind === "image").props.image, {
+    image: "load:data:image/png;base64," + Buffer.from(big).toString("base64"),
+  })
+  await find(page.spec.render(h.view, {}), (node) => node.kind === "button" && node.props.text === vi["settings.export"]).props.onPress({})
+  const bigExport = JSON.parse(h.state.clipboard)
+  h.state.prompt = JSON.stringify(bigExport)
+  h.state.confirm = true
+  h.state.dataFiles["bg-image.png"] = new Uint8Array()
+  await find(page.spec.render(h.view, {}), (node) => node.kind === "button" && node.props.text === vi["settings.import"]).props.onPress({})
+  assert.deepEqual(Array.from(h.state.dataFiles["bg-image.png"] as Uint8Array), Array.from(big), "large data URLs decode back to the same bytes")
+  h.stores.bgImage.Set("")
+  h.state.dataFiles["bg-image.png"] = Uint8Array.from([1, 2, 3])
+  h.stores.bgImage.Set("@plugin/bg-image.png")
+  await flush()
+
   // Export/import round-trips the background; reset clears it.
   h.stores.bgImage.Set("assets/bg.jpg")
   h.stores.bgOpacity.Set(35)
@@ -2786,12 +2732,6 @@ test("today cost and the 14-day chart follow message-level daily stats", async (
   await flush()
   assert.match(h.state.downloads[0].content, /^total,,2,3\.22,950,/m)
   assert.match(h.state.downloads[0].content, /^day,[^,]+,,10\.35,,/m)
-
-  // The quick overview popover shows the same message-level Today totals as the panel.
-  const quick = contribution(h, "popover", (spec: any) => spec.id === "quick-overview")
-  const quickTexts = texts(quick.spec.render(h.view, {}))
-  assert.ok(quickTexts.includes("$3.22"), "quick overview uses today's message-level cost")
-  assert.ok(!quickTexts.includes("$13.57"), "quick overview does not charge the whole session to today")
 })
 
 test("daily history retries after a transient network failure without another event", async () => {

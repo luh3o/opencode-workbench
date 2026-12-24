@@ -3,75 +3,42 @@ import type { Workbench } from "./workbench.ts"
 import { BG_DEFAULT_OPACITY, BG_OPACITY_MAX, BG_OPACITY_MIN, bgImageMaxSize, isBgImageRef } from "./workbench.ts"
 import type { Overview } from "./overview.ts"
 import type { Speed } from "./speed.ts"
-import type { Git } from "./git.ts"
-import type { VcsInfo } from "./git.ts"
 import type { Turns } from "./turns.ts"
 import {
   budgetState,
   cacheHitRate,
+  fmtCachePct,
   fmtCost,
   fmtPct,
   fmtSpeed,
   fmtTokens,
   latestTaskProgress,
+  messagesUsage,
   speedTone,
   toUsage,
   totalTokens,
 } from "./stats.ts"
 
-export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Speed; git: Git; turns: Turns }) {
+export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Speed; turns: Turns }) {
   const { Sessions, Layout, Popover, I18n, Images } = wb.ctx.services
   const {
     changed, dataChanged, T, statRow, statChip, popoverCard, sessionServer, contextInfo, contextStats, toneFor,
     usageQuota, quotaWindows, quotaText, pillOn, footerOn, speedOn, summaryCards, bgImage, bgOpacity, resolveBgImage, bgImageLoadVersion,
     budgetDaily, budgetMonthly, lightMode,
   } = wb
-  const { currentOverview, loadOverview, overviews, buildSummary, todaySummary, liveDailyCosts, monthlyCost, unreadCompletions } = deps.overview
+  const { loadOverview, overviews, todaySummary, liveDailyCosts, monthlyCost, unreadCompletions } = deps.overview
   const { speedSummaryFor, speedErrorFor } = deps.speed
-  const { gitResource } = deps.git
   const { recentTurns } = deps.turns
-  function quickOverview(view: View): UiNode {
-    const overview = currentOverview()
-    const summary = buildSummary()
-    const today = wb.range === "today" ? liveDailyCosts()?.today ?? todaySummary() : null
-    const sessions = Sessions.List()
-    const waiting = sessions.filter((s) => s.status === "waiting-permission" || s.status === "waiting-question").length
-    const running = sessions.filter((s) => s.status === "busy" || (s.status == null && s.busy)).length
-    const open = (tab: "overview" | "activity") => {
-      Popover.Close()
-      wb.activeTab = tab
-      changed.Fire()
-      Layout.OpenPanel("usage")
-    }
-    return popoverCard([
-      ui.row({ w: "full", justify: "between", align: "center", gap: 8 }, [
-        ui.text(T("quick.title"), { size: 14, weight: "semibold", color: "text-strong" }),
-        ui.text(T("range." + wb.range), { size: 11, color: "text-weak" }),
-      ]),
-      overview.loadedAt ? ui.col({ w: "full", gap: 4 }, [
-        statRow(T("turn.cost"), fmtCost(today ? today.cost : summary.cost)),
-        statRow(T("overview.totalTokens"), fmtTokens(today ? today.tokens : totalTokens(summary.usage))),
-        statRow(T("overview.sessions"), I18n.Number(today ? today.sessions : summary.count)),
-        overview.status === "error" ? ui.text(T("overview.stale"), { size: 11, color: "text-weak", wrap: true }) : null,
-      ]) : ui.text(T(overview.status === "loading" ? "quick.loading" : "quick.unavailable"), { size: 12, color: "text-weak", wrap: true }),
-      ui.divider({}),
-      statRow(T("activity.running"), I18n.Number(running)),
-      statRow(T("quick.waiting"), I18n.Number(waiting)),
-      unreadCompletions.size ? statRow(T("activity.completed"), I18n.Number(unreadCompletions.size)) : null,
-      ui.row({ w: "full", gap: 6, wrap: true }, [
-        ui.button({ text: T("tab.overview"), size: "small", variant: "outline", onPress: view.Handler(() => open("overview")) }),
-        ui.button({ text: T("tab.activityShort"), size: "small", variant: "outline", onPress: view.Handler(() => open("activity")) }),
-      ]),
-    ])
-  }
   function contextPopover(view: View, props: PopoverProps<{ sessionId?: string }>): UiNode | null {
     const routed = Sessions.Routed()
     const sessionId = (props.data && props.data.sessionId) || (routed ? routed.id : undefined)
     const s = sessionId ? Sessions.Get(sessionId) : null
+    const messageRes = s ? recentTurns(s) : null
     const version = [
-      "m1",
+      "m2",
       sessionId || "",
       s ? s.version : 0,
+      messageRes ? messageRes.generation : 0,
       changed.Version(),
       dataChanged.Version(),
       I18n.Locale().id,
@@ -82,6 +49,9 @@ export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Sp
       const { u, info, modelId, limit, used, ratio } = contextStats(session)
       const raw = overviews.get(sessionServer(session.id))?.sessions.find((x) => x.id === session.id)
       const cumulative = raw ? toUsage(raw.tokens) : null
+      const messageUsage = messagesUsage(messageRes?.json?.data)
+      const promptTokens = messageUsage.input + messageUsage.cacheRead + messageUsage.cacheWrite
+      const cacheHit = promptTokens > 0 ? cacheHitRate(messageUsage) : cumulative ? cacheHitRate(cumulative) : null
       return popoverCard([
         ui.row({ w: "full", justify: "between", align: "center", gap: 8 }, [
           ui.text(T("pill.title"), { size: 12, weight: "semibold", color: "text-strong" }),
@@ -107,7 +77,7 @@ export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Sp
         u ? statRow(T("tokens.reasoning"), fmtTokens(u.reasoning)) : null,
         u ? statRow(T("tokens.cacheRead"), fmtTokens(u.cacheRead)) : null,
         u ? statRow(T("tokens.cacheWrite"), fmtTokens(u.cacheWrite)) : null,
-        u ? statRow(T("session.cacheHit"), cumulative ? fmtPct(cacheHitRate(cumulative)) : "—") : null,
+        u ? statRow(T("session.cacheHit"), cacheHit != null ? fmtCachePct(cacheHit) : "—") : null,
         ui.row({ w: "full", gap: 6, justify: "end" }, [
           ui.button({
             text: T("actions.refresh"),
@@ -133,11 +103,13 @@ export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Sp
     id: "workbench-usage-shortcut",
     at: "titlebar.end",
     render: (view) => {
-      const anchor = "workbench-quick-overview-anchor"
+      const anchor = "workbench-usage-shortcut"
       const count = unreadCompletions.size
-      const help = count ? T("activity.unread", { count }) : T("quick.title")
+      const help = count ? T("activity.unread", { count }) : T("command.usage")
       const onPress = view.Handler(() => {
-        Popover.Toggle({ id: "quick-overview", anchorKey: anchor, triggerKey: anchor, side: "bottom", align: "end", gap: 6 })
+        wb.activeTab = count ? "activity" : "overview"
+        changed.Fire()
+        Layout.OpenPanel("usage")
       })
       return ui.row({ align: "center" }, [count
         ? ui.button({ key: anchor, text: count > 99 ? "99+" : String(count), icon: "window-analytics", size: "small", variant: "ghost", help, onPress })
@@ -166,8 +138,6 @@ export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Sp
       const session = Sessions.Get(props.sessionId)
       if (!session) return null
       const directory = session.directory
-      const vcs = directory ? gitResource<VcsInfo>(session, "/api/vcs") : undefined
-      const branch = vcs?.json?.data?.branch?.current
       const messages = recentTurns(session).json?.data
       const progress = Array.isArray(messages) ? latestTaskProgress(messages) : null
       const activeProgress = progress && progress.done < progress.total ? progress : null
@@ -200,10 +170,6 @@ export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Sp
         directory ? ui.row({ key: "workspace", ...pill }, [
           ui.icon("folder", { size: 12, color: "text-weak" }),
           ui.text(directory, { size: 11, color: "text-weak", truncate: true, help: directory }),
-          branch ? ui.row({ gap: 4, align: "center" }, [
-            ui.icon("branch", { size: 12, color: "text-weak" }),
-            ui.text(branch, { size: 11, color: "text-weak", truncate: true }),
-          ]) : null,
         ]) : null,
         activeProgress ? ui.row({ key: "progress", ...pill }, [
           ui.icon("checklist", { size: 12, color: "text-weak" }),
@@ -431,7 +397,7 @@ export function createSlots(wb: Workbench, deps: { overview: Overview; speed: Sp
       ])
     },
   })
-  return { workspaceSlot, quickOverview, contextPopover }
+  return { workspaceSlot, contextPopover }
 }
 
 export type Slots = ReturnType<typeof createSlots>

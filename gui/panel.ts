@@ -6,16 +6,17 @@ import type { Overview } from "./overview.ts"
 import type { Speed } from "./speed.ts"
 import type { Search } from "./search.ts"
 import type { Turns } from "./turns.ts"
-import type { Git, VcsInfo, ProjectWorktrees, GitFile, FileDiff } from "./git.ts"
 import {
   cacheHitRate,
   dayIndex,
+  fmtCachePct,
   fmtCost,
   fmtDuration,
   fmtLatency,
   fmtPct,
   fmtSpeed,
   fmtTokens,
+  messagesUsage,
   summaryCsv,
   summaryMarkdown,
   toUsage,
@@ -23,7 +24,7 @@ import {
 } from "./stats.ts"
 import type { Summary, SpeedMessage, Usage } from "./stats.ts"
 
-export function createPanel(wb: Workbench, deps: { overview: Overview; speed: Speed; search: Search; turns: Turns; git: Git }) {
+export function createPanel(wb: Workbench, deps: { overview: Overview; speed: Speed; search: Search; turns: Turns }) {
   const { Server, Servers, Sessions, Layout, Tabs, Dialog, System, I18n, Toast, Workspace } = wb.ctx.services
   const {
     changed, dataChanged, T, modelName, dense, sessionServer, contextStats,
@@ -35,14 +36,16 @@ export function createPanel(wb: Workbench, deps: { overview: Overview; speed: Sp
   const { speedSummaryFor, speedErrorFor, speedMatches, speedChartCard, getState: getSpeedState } = deps.speed
   const { sessionOutline, historySearchCard, copyConversation, isExporting, clearHistorySearch } = deps.search
   const { recentTurns, turnDetails } = deps.turns
-  const { branchList, gitResource, gitWorkVersion, isBranchListOpen, getDiffRequestedFor } = deps.git
-  function sessionTab(view: View, props: PanelProps, turns?: Resource<{ data?: SpeedMessage[] }>, branches?: Resource<{ data?: string[] }>, vcs?: Resource<VcsInfo>, worktrees?: Resource<ProjectWorktrees>, status?: Resource<{ data?: GitFile[] }>, diff?: Resource<{ data?: FileDiff[] }>): UiNode {
+  function sessionTab(view: View, props: PanelProps, turns?: Resource<{ data?: SpeedMessage[] }>): UiNode {
     const s = Sessions.Get(props.sessionId)
     if (!s) return ui.col({ w: "full", pad: 16 }, [ui.text(T("session.noSession"), { size: 13, color: "text-weak" })])
     const { u: usageLast, info, modelId, limit, used, ratio } = contextStats(s)
     const tone = toneFor(ratio)
     const raw = overviews.get(sessionServer(s.id))?.sessions.find((x) => x.id === s.id)
     const cumulative = raw ? toUsage(raw.tokens) : null
+    const messageUsage = messagesUsage(turns?.json?.data)
+    const messagePrompt = messageUsage.input + messageUsage.cacheRead + messageUsage.cacheWrite
+    const cacheHit = messagePrompt > 0 ? cacheHitRate(messageUsage) : cumulative ? cacheHitRate(cumulative) : null
     const speed = speedSummaryFor(s.id)
     const speedError = speedErrorFor(s.id)
     const speedLoading = speedMatches(s.id) && getSpeedState().status === "loading"
@@ -76,7 +79,7 @@ export function createPanel(wb: Workbench, deps: { overview: Overview; speed: Sp
       ]),
       ui.row({ w: "full", gap: 8, wrap: true, align: "stretch" }, [
         tile(T("session.cost"), fmtCost(s.cost || 0)),
-        tile(T("session.cacheHit"), cumulative ? fmtPct(cacheHitRate(cumulative)) : "—"),
+        tile(T("session.cacheHit"), cacheHit != null ? fmtCachePct(cacheHit) : "—"),
         tile(T("session.totalTokens"), cumulative ? fmtTokens(totalTokens(cumulative)) : "—"),
       ]),
       cumulative ? card(T("session.tokensTitle"), tokenRows(cumulative)) : null,
@@ -112,7 +115,6 @@ export function createPanel(wb: Workbench, deps: { overview: Overview; speed: Sp
       ui.button({ text: T(isExporting() ? "export.loading" : "export.copy"), size: "small", variant: "outline",
         disabled: isExporting(), onPress: view.Handler(() => { void copyConversation(s) }) }),
       turnDetails(view, s, turns),
-      branchList(view, s, branches, vcs, worktrees, status, diff),
       card(T("session.modelTitle"), [
         statRow(T("model.name"), (info && info.modelName) || modelId || "—"),
         statRow(T("model.provider"), (info && info.providerName) || s.usageProviderId || s.providerId || "—"),
@@ -493,22 +495,12 @@ export function createPanel(wb: Workbench, deps: { overview: Overview; speed: Sp
       : undefined
     const session = Sessions.Get(props.sessionId)
     const turns = session && wb.activeTab === "session" ? recentTurns(session) : undefined
-    const gitSession = session?.directory && wb.activeTab === "session" && isBranchListOpen() ? session : undefined
-    const branches = gitSession && gitResource<{ data?: string[] }>(gitSession, "/api/vcs/branch")
-    const vcs = gitSession && gitResource<VcsInfo>(gitSession, "/api/vcs")
-    const worktrees = gitSession?.projectId && gitSession.projectId !== "global"
-      ? Server.Resource<ProjectWorktrees>("/api/worktree?projectID=" + encodeURIComponent(gitSession.projectId), gitSession.version, { server: gitSession.serverId })
-      : undefined
-    const fileList = gitSession ? gitResource<{ data?: GitFile[] }>(gitSession, "/api/vcs/status", gitWorkVersion(gitSession)) : undefined
-    const diff = gitSession && getDiffRequestedFor() === gitSession.id
-      ? gitResource<{ data?: FileDiff[] }>(gitSession, "/api/vcs/diff", gitWorkVersion(gitSession))
-      : undefined
     const projects = wb.activeTab === "overview" && overview.sessions.length
       ? Server.Resource<ProjectInfo[]>("/api/project", overview.loadedAt, { server: Servers.Current() ?? undefined })
       : undefined
     const activityVersion = wb.activeTab === "activity" ? JSON.stringify(Sessions.List().map((s) => [s.serverId, s.id, s.version])) : ""
     return view.Memo("workbench-panel", [panelVersion(props.sessionId), quota?.generation, turns?.generation, projects?.generation,
-      branches?.generation, vcs?.generation, worktrees?.generation, fileList?.generation, diff?.generation, activityVersion].join("|"), () => {
+      activityVersion].join("|"), () => {
       const tab = wb.activeTab
       return ui.col({ w: "full", h: "full", gap: dense() ? 8 : 10, pad: dense() ? 10 : 14, fill: "bg-base", scrollY: true }, [
         ui.row({ w: "full", align: "center", justify: "between", gap: 8 }, [
@@ -550,7 +542,7 @@ export function createPanel(wb: Workbench, deps: { overview: Overview; speed: Sp
           ]),
         ]),
         tab === "activity" ? ui.col({ w: "full", gap: 10 }, [activityTab(view), failureLog(view)])
-          : tab === "overview" ? ui.col({ w: "full", gap: 10 }, [overviewTab(view, projects), quotaCard(quota)]) : sessionTab(view, props, turns, branches, vcs, worktrees, fileList, diff),
+          : tab === "overview" ? ui.col({ w: "full", gap: 10 }, [overviewTab(view, projects), quotaCard(quota)]) : sessionTab(view, props, turns),
       ])
     })
   }

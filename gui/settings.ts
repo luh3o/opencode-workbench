@@ -27,28 +27,43 @@ import {
   isBeamTarget,
 } from "./beam.ts"
 
-function base64ToBytes(data: string): Uint8Array | null {
-  const table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+const B64_LOOKUP = (() => {
+  const table = new Int16Array(128)
+  table.fill(-1)
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  for (let i = 0; i < alphabet.length; i++) table[alphabet.charCodeAt(i)] = i
+  return table
+})()
+
+// Yields between chunks so the plugin VM stays under its draw watchdog on large images.
+async function base64ToBytes(data: string): Promise<Uint8Array | null> {
   const clean = data.replace(/\s+/g, "")
   if (!clean || clean.length % 4 !== 0) return null
   const pad = clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0
   const out = new Uint8Array((clean.length / 4) * 3 - pad)
+  const CHUNK = 40000
+  const char = (code: number) => code === 61 ? 0 : code < 128 ? B64_LOOKUP[code] : -1
+  let i = 0
   let o = 0
-  for (let i = 0; i < clean.length; i += 4) {
-    const c0 = table.indexOf(clean[i])
-    const c1 = table.indexOf(clean[i + 1])
-    const c2 = clean[i + 2] === "=" ? 0 : table.indexOf(clean[i + 2])
-    const c3 = clean[i + 3] === "=" ? 0 : table.indexOf(clean[i + 3])
-    if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) return null
-    const n = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3
-    if (o < out.length) out[o++] = (n >> 16) & 255
-    if (o < out.length) out[o++] = (n >> 8) & 255
-    if (o < out.length) out[o++] = n & 255
+  while (i < clean.length) {
+    const end = Math.min(clean.length, i + CHUNK)
+    for (; i < end; i += 4) {
+      const c0 = char(clean.charCodeAt(i))
+      const c1 = char(clean.charCodeAt(i + 1))
+      const c2 = char(clean.charCodeAt(i + 2))
+      const c3 = char(clean.charCodeAt(i + 3))
+      if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) return null
+      const n = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3
+      if (o < out.length) out[o++] = (n >> 16) & 255
+      if (o < out.length) out[o++] = (n >> 8) & 255
+      if (o < out.length) out[o++] = n & 255
+    }
+    if (i < clean.length) await task.wait()
   }
   return out
 }
 
-function dataUrlBytes(dataUrl: string): { bytes: Uint8Array; ext: string } | null {
+async function dataUrlBytes(dataUrl: string): Promise<{ bytes: Uint8Array; ext: string } | null> {
   const match = /^data:image\/([a-z0-9.+-]+);base64,([\s\S]*)$/i.exec(dataUrl)
   if (!match) return null
   const mime = match[1].toLowerCase()
@@ -56,7 +71,7 @@ function dataUrlBytes(dataUrl: string): { bytes: Uint8Array; ext: string } | nul
     : mime === "svg+xml" ? "svg"
       : mime === "png" || mime === "webp" || mime === "gif" || mime === "bmp" ? mime : ""
   if (!ext) return null
-  const bytes = base64ToBytes(match[2])
+  const bytes = await base64ToBytes(match[2])
   return bytes && bytes.length > 0 ? { bytes, ext } : null
 }
 
@@ -91,7 +106,7 @@ export function createSettings(wb: Workbench) {
       try {
         if (App && typeof App.ReadDataBytesAsync === "function") {
           const bytes = await App.ReadDataBytesAsync(dataFile)
-          if (bytes && bytes.length > 0) data = "data:" + imageMime(dataFile) + ";base64," + bytesToBase64(bytes)
+          if (bytes && bytes.length > 0) data = "data:" + imageMime(dataFile) + ";base64," + await bytesToBase64(bytes)
         }
       } catch {
         data = ""
@@ -122,7 +137,7 @@ export function createSettings(wb: Workbench) {
   }
 
   async function persistBgDataUrl(dataUrl: string): Promise<string | null> {
-    const parsed = dataUrlBytes(dataUrl)
+    const parsed = await dataUrlBytes(dataUrl)
     if (!parsed || parsed.bytes.length > BG_IMAGE_MAX_BYTES) return null
     const ref = bgImageRefFor("bg-image." + parsed.ext)
     return await storeBgImageBytes(ref, parsed.bytes) ? ref : null
@@ -220,7 +235,7 @@ export function createSettings(wb: Workbench) {
         return
       }
       // Older hosts cannot write plugin data files; fall back to a data URL kept in the store.
-      const data = "data:" + imageMime(path) + ";base64," + bytesToBase64(bytes)
+      const data = "data:" + imageMime(path) + ";base64," + await bytesToBase64(bytes)
       if (data.length > BG_IMAGE_MAX) {
         Toast.Error(T("settings.bgImageTooLarge"))
         return

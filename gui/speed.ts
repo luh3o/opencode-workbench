@@ -1,6 +1,7 @@
 import ui from "@opencode/ui"
 import type { Workbench } from "./workbench.ts"
 import type { OverviewState } from "./overview.ts"
+import type { Turns } from "./turns.ts"
 import {
   cacheHitRate,
   fmtCost,
@@ -8,16 +9,17 @@ import {
   fmtLatency,
   fmtSpeed,
   fmtTokens,
+  messagesUsage,
   summarizeSpeed,
   toUsage,
   totalTokens,
 } from "./stats.ts"
 import type { SpeedMessage, SpeedSummary } from "./stats.ts"
 
-export function createSpeed(wb: Workbench, deps: { overviews: Map<string | null, OverviewState> }) {
+export function createSpeed(wb: Workbench, deps: { overviews: Map<string | null, OverviewState>; recentTurns: Turns["recentTurns"] }) {
   const { Server, System, Timeline, I18n, Sessions } = wb.ctx.services
   const { changed, dataChanged, T, sessionServer, modelName, speedOn, statRow, popoverCard } = wb
-  const { overviews } = deps
+  const { overviews, recentTurns } = deps
   type SpeedState = { status: "idle" | "loading" | "ready" | "error"; sessionId: string; serverId: string | null; summary: SpeedSummary | null; loadedAt: number }
   let speedState: SpeedState = { status: "idle", sessionId: "", serverId: null, summary: null, loadedAt: 0 }
   let speedAttempt = 0
@@ -154,10 +156,12 @@ export function createSpeed(wb: Workbench, deps: { overviews: Map<string | null,
     const sessionId = (props.data && props.data.sessionId) || (routed ? routed.id : undefined)
     const serverId = sessionId ? sessionServer(sessionId) : null
     const s = sessionId ? Sessions.Get(sessionId, serverId ?? undefined) : null
+    const messageRes = s ? recentTurns(s) : null
     const version = [
-      "sp1",
+      "sp2",
       sessionId || "",
       s ? s.version : 0,
+      messageRes ? messageRes.generation : 0,
       changed.Version(),
       dataChanged.Version(),
       serverId,
@@ -185,7 +189,10 @@ export function createSpeed(wb: Workbench, deps: { overviews: Map<string | null,
       const cumulative = raw && raw.tokens ? toUsage(raw.tokens) : null
       const totalTok = cumulative ? totalTokens(cumulative) : summary.totalTokens
       const promptTok = cumulative ? cumulative.input + cumulative.cacheRead + cumulative.cacheWrite : 0
-      const cachePct = cumulative && promptTok > 0 ? cacheHitRate(cumulative) * 100 : summary.cacheHit
+      const messageUsage = messagesUsage(messageRes?.json?.data)
+      const messagePrompt = messageUsage.input + messageUsage.cacheRead + messageUsage.cacheWrite
+      const cachePct = messagePrompt > 0 ? cacheHitRate(messageUsage) * 100
+        : cumulative && promptTok > 0 ? cacheHitRate(cumulative) * 100 : summary.cacheHit
       const cost = session.cost || (raw && raw.cost) || 0
       let turnsText = "— / " + summary.steps
       if (Timeline && Timeline.Turns) {

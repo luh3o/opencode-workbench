@@ -61,19 +61,33 @@ export function imageMime(path: string): string {
   return "image/png"
 }
 
-// Basic ECMAScript only in the desktop runtime, so no btoa.
-export function bytesToBase64(bytes: Uint8Array): string {
+// Basic ECMAScript only in the desktop runtime, so no btoa. Yields between chunks so the plugin VM stays under its draw watchdog.
+export async function bytesToBase64(bytes: Uint8Array): Promise<string> {
   const table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-  let out = ""
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i]
-    const b = i + 1 < bytes.length ? bytes[i + 1] : 0
-    const c = i + 2 < bytes.length ? bytes[i + 2] : 0
-    out += table[a >> 2] + table[((a & 3) << 4) | (b >> 4)]
-      + (i + 1 < bytes.length ? table[((b & 15) << 2) | (c >> 6)] : "=")
-      + (i + 2 < bytes.length ? table[c & 63] : "=")
+  const CHUNK = 60000
+  const parts: string[] = []
+  let i = 0
+  while (i < bytes.length) {
+    const end = Math.min(bytes.length, i + CHUNK)
+    let out = ""
+    for (; i + 2 < end; i += 3) {
+      const a = bytes[i]
+      const b = bytes[i + 1]
+      const c = bytes[i + 2]
+      out += table[a >> 2] + table[((a & 3) << 4) | (b >> 4)]
+        + table[((b & 15) << 2) | (c >> 6)] + table[c & 63]
+    }
+    if (end === bytes.length && i < bytes.length) {
+      const a = bytes[i]
+      const b = i + 1 < bytes.length ? bytes[i + 1] : 0
+      out += table[a >> 2] + table[((a & 3) << 4) | (b >> 4)]
+        + (i + 1 < bytes.length ? table[(b & 15) << 2] : "=") + "="
+      i = bytes.length
+    }
+    parts.push(out)
+    if (i < bytes.length) await task.wait()
   }
-  return out
+  return parts.join("")
 }
 
 // File-picked backgrounds live in the plugin data folder; the store only keeps this short reference.
@@ -332,17 +346,19 @@ export function createWorkbench(ctx: WindowContext) {
     if (bgImageLoading !== src && App && typeof App.ReadDataBytesAsync === "function") {
       bgImageLoading = src
       const dataFile = bgImageDataFile(src)
-      App.ReadDataBytesAsync(dataFile).then((bytes) => {
-        if (bgImageLoading === src) bgImageLoading = ""
-        if (bgImage.Get().trim() !== src) return
+      App.ReadDataBytesAsync(dataFile).then(async (bytes) => {
         let image: ImageId | null = null
         try {
-          if (bytes && bytes.length > 0 && Images) {
-            image = Images.Load("data:" + imageMime(dataFile) + ";base64," + bytesToBase64(bytes), { maxSize: bgImageMaxSize(lightMode.Get()) })
+          if (bytes && bytes.length > 0 && Images && bgImage.Get().trim() === src) {
+            const encoded = await bytesToBase64(bytes)
+            if (bgImage.Get().trim() !== src) return
+            image = Images.Load("data:" + imageMime(dataFile) + ";base64," + encoded, { maxSize: bgImageMaxSize(lightMode.Get()) })
           }
         } catch {
           image = null
         }
+        if (bgImage.Get().trim() !== src) return
+        if (bgImageLoading === src) bgImageLoading = ""
         bgImageCache = { src, image }
         bgImageChanged.Fire()
       }).catch(() => {
